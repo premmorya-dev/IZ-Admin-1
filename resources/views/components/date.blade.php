@@ -15,7 +15,7 @@
 
     <label
         for="{{ $id }}"
-        class="invoice-date-label {{ $required ? 'required' : '' }}">
+        class="{{ $id }} invoice-date-label {{ $required ? 'required' : '' }}">
 
         <i class="bi bi-{{ $icon }}"></i>
 

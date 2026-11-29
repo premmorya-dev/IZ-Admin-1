@@ -155,6 +155,12 @@
     $cMail   = old('email', optional($cl)->email);
     $cActive = optional($cl)->status !== 'deactive';
     $cInit   = mb_strtoupper(mb_substr(trim((string) $cName), 0, 1));
+
+    // Defaults: India (country) and INR (currency) when the client has no value yet
+    $indiaCountry = collect($data['countries'])->first(function ($c) {
+        return strtolower(trim($c->country_name)) === 'india';
+    });
+    $indiaId = optional($indiaCountry)->country_id;
 @endphp
 
 <div class="client-form-wrap">
@@ -264,7 +270,7 @@
                             <select name="currency_code" id="id_currency_code" class="form-select">
                                 <option value="">Please Select</option>
                                 @foreach($data['currencies'] as $currency)
-                                <option value="{{ $currency->currency_code }}" {{ optional($cl)->currency_code == $currency->currency_code ? 'selected' : '' }}>
+                                <option value="{{ $currency->currency_code }}" {{ (optional($cl)->currency_code ?: 'INR') == $currency->currency_code ? 'selected' : '' }}>
                                     {{ $currency->currency_name }}
                                 </option>
                                 @endforeach
@@ -310,7 +316,7 @@
                             <select name="country_id" id="id_country_id" class="form-select">
                                 <option value="">Please Select</option>
                                 @foreach($data['countries'] as $country)
-                                <option value="{{ $country->country_id }}" {{ optional($cl)->country_id == $country->country_id ? 'selected' : '' }}>
+                                <option value="{{ $country->country_id }}" {{ (optional($cl)->country_id ? optional($cl)->country_id == $country->country_id : strtolower(trim($country->country_name)) === 'india') ? 'selected' : '' }}>
                                     {{ $country->country_name }}
                                 </option>
                                 @endforeach
@@ -415,7 +421,7 @@
                             <select name="shipping_country_id" id="id_shipping_country_id" class="form-select">
                                 <option value="">Please Select</option>
                                 @foreach($data['countries'] as $country)
-                                <option value="{{ $country->country_id }}" {{ optional($cl)->shipping_country_id == $country->country_id ? 'selected' : '' }}>
+                                <option value="{{ $country->country_id }}" {{ (optional($cl)->shipping_country_id ? optional($cl)->shipping_country_id == $country->country_id : strtolower(trim($country->country_name)) === 'india') ? 'selected' : '' }}>
                                     {{ $country->country_name }}
                                 </option>
                                 @endforeach
@@ -763,11 +769,11 @@
             }
         });
 
-        // === On Page Load: preload both billing and shipping ===
-        const initialBillingCountryId = "{{ optional($data['client'] ?? null)->country_id ?? request('country_id') }}";
+        // === On Page Load: preload both billing and shipping (India is the default country) ===
+        const initialBillingCountryId = "{{ optional($data['client'] ?? null)->country_id ?? request('country_id') ?? $indiaId }}";
         const initialBillingStateId = "{{ optional($data['client'] ?? null)->state_id ?? request('state_id') }}";
 
-        const initialShippingCountryId = "{{ optional($data['client'] ?? null)->shipping_country_id ?? request('shipping_country_id') }}";
+        const initialShippingCountryId = "{{ optional($data['client'] ?? null)->shipping_country_id ?? request('shipping_country_id') ?? $indiaId }}";
         const initialShippingStateId = "{{ optional($data['client'] ?? null)->shipping_state_id ?? request('shipping_state_id') }}";
 
         if (initialBillingCountryId) {

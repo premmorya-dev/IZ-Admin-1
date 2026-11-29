@@ -931,7 +931,7 @@
     <div class="modal fade" id="client-modal" tabindex="-1" aria-labelledby="clientModalLabel" aria-hidden="true">
         <div class="modal-dialog  modal-xl">
             <div class="modal-content">
-                <div class="modal-header">
+                <div class="modal-header bg-primary text-white rounded-top-3">
                     <h4 class="modal-title" id="clientModalLabel">Add Client</h4>
                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
@@ -968,7 +968,7 @@
     <div class="modal fade" id="tax-modal" tabindex="-1" aria-labelledby="taxModalLabel" aria-hidden="true">
         <div class="modal-dialog  modal-md">
             <div class="modal-content">
-                <div class="modal-header">
+                <div class="modal-header bg-primary text-white rounded-top-3">
                     <h4 class="modal-title" id="taxModalLabel">Add Tax</h4>
                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
@@ -987,7 +987,7 @@
     <div class="modal fade" id="discount-modal" tabindex="-1" aria-labelledby="discountModalLabel" aria-hidden="true">
         <div class="modal-dialog  modal-md">
             <div class="modal-content">
-                <div class="modal-header">
+                <div class="modal-header bg-primary text-white rounded-top-3">
                     <h4 class="modal-title" id="discountModalLabel">Add Discount</h4>
                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>

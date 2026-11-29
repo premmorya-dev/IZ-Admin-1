@@ -551,6 +551,8 @@
         @media (prefers-reduced-motion: reduce) {
             .ie-page * { transition: none !important; }
         }
+
+        
     </style>
 
     <x-page-heading
@@ -851,7 +853,7 @@
     <div class="modal fade" id="client-modal" tabindex="-1" aria-labelledby="clientModalLabel" aria-hidden="true">
         <div class="modal-dialog  modal-lg">
             <div class="modal-content">
-                <div class="modal-header">
+                <div class="modal-header bg-primary text-white rounded-top-3">
                     <h4 class="modal-title" id="clientModalLabel">Add Client</h4>
                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
@@ -887,7 +889,7 @@
     <div class="modal fade" id="tax-modal" tabindex="-1" aria-labelledby="taxModalLabel" aria-hidden="true">
         <div class="modal-dialog  modal-md">
             <div class="modal-content">
-                <div class="modal-header">
+                <div class="modal-header bg-primary text-white rounded-top-3">
                     <h4 class="modal-title" id="taxModalLabel">Add Tax</h4>
                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
@@ -907,7 +909,7 @@
     <div class="modal fade" id="discount-modal" tabindex="-1" aria-labelledby="discountModalLabel" aria-hidden="true">
         <div class="modal-dialog  modal-md">
             <div class="modal-content">
-                <div class="modal-header">
+                <div class="modal-header bg-primary text-white rounded-top-3">
                     <h4 class="modal-title" id="discountModalLabel">Add Discount</h4>
                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
@@ -969,11 +971,11 @@
                         intro: 'Add your first invoice item here — including product name, quantity, price, and taxes.'
                     },
                     {
-                        element: '#invoice_date',
+                        element: '.invoice_date',
                         intro: 'Choose the invoice issue date. This is the date when the invoice becomes active.'
                     },
                     {
-                        element: '#due_date',
+                        element: '.due_date',
                         intro: 'Select the payment due date. This helps your client know the last day to pay.'
                     },
                     {

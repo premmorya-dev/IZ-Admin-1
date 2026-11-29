@@ -443,7 +443,7 @@
 
         @if($hasFrom)
         <div class="addr-body">
-            <div class="addr-logo">
+            <div class="addr-logo" id="company-logo-section">
                 @if($logoUrl)
                     <img src="{{ $logoUrl }}"
                          alt="{{ $setting->company_name ?? 'Company' }} logo"
