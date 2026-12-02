@@ -91,8 +91,6 @@ class UpdateInvoiceAction
                 'message' => $e->getMessage(),
             ];
         } catch (Throwable $e) {
-
-
             logger()->error('Invoice update failed: ' . $e->getMessage(), [
                 'trace' => $e->getTraceAsString(),
             ]);

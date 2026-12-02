@@ -21,14 +21,16 @@ use App\Services\Invoice\InvoiceTemplateService;
 use Illuminate\Http\Request;
 use App\Services\Invoice\InvoiceShareService;
 use App\Models\InvoiceModel;
+use App\Models\BankAccount;
 
 class InvoiceController extends Controller
 {
     public function index(Request $request, InvoiceFilterService $filterService)
     {
         $started  = microtime(true);
-        $data = $filterService->getIndexData($request);       
-        $data['loading_time'] = microtime(true) - $started ; 
+        $data = $filterService->getIndexData($request);
+        $data['loading_time'] = microtime(true) - $started;
+
         return view('pages/invoice.list', compact('data'));
     }
 
@@ -54,6 +56,11 @@ class InvoiceController extends Controller
     {
         $data = $invoiceService->getCreateData();
 
+        $data['bank_accounts'] = BankAccount::forUser(auth()->user()->user_id)
+            ->active()
+            ->orderByDesc('is_default')
+            ->get();
+
         return view('pages/invoice.add', compact('data'));
     }
 
@@ -61,6 +68,10 @@ class InvoiceController extends Controller
     {
         $data = $invoiceService->getEditData($invoice_code);
 
+        $data['bank_accounts'] = BankAccount::forUser(auth()->user()->user_id)
+            ->active()
+            ->orderByDesc('is_default')
+            ->get();
         if (empty($data)) {
             return abort(404);
         }
@@ -165,13 +176,13 @@ class InvoiceController extends Controller
     }
 
 
-    public function markUnPaid(Request $request, MarkUnPaidAction $action ){
+    public function markUnPaid(Request $request, MarkUnPaidAction $action)
+    {
 
-    
-        $result = $action->handle( $request->input("invoice_code"));
 
-         return response()->json($result, 200);
+        $result = $action->handle($request->input("invoice_code"));
 
+        return response()->json($result, 200);
     }
 
     public function queueEmail(QueueEmailRequest $request, QueueInvoiceEmailAction $action)

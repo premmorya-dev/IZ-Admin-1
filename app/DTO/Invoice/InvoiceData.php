@@ -2,7 +2,11 @@
 
 namespace App\DTO\Invoice;
 
+use App\Models\BankAccount;
+use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\ValidationException;
 
 class InvoiceData
 {
@@ -32,6 +36,11 @@ class InvoiceData
     public $sendStatus = false;
     public $isRecurring = false;
     public $paidStatus = false;
+
+    // Bank transfer details
+    public $bankAccountId = null;
+    public $showBankDetails = 'N';
+    public $bankDetailsJson = null; // snapshot (JSON string)
 
     public $convert_to_invoice;
     public $estimate_number;
@@ -65,9 +74,22 @@ class InvoiceData
         $dto->isRecurring = $request->boolean('is_recurring');
         $dto->paidStatus = $request->boolean('paid_status');
 
+        // Bank transfer details (validated: sirf apna + active account)
+        if ($request->input('show_bank_details') === 'Y' && $request->filled('bank_account_id')) {
+            $bank = BankAccount::forUser($userId)
+                ->active()
+                ->find($request->input('bank_account_id'));
+
+            if ($bank) {
+                $dto->showBankDetails = 'Y';
+                $dto->bankAccountId = $bank->bank_account_id;
+                $dto->bankDetailsJson = json_encode(self::bankSnapshot($bank));
+            }
+        }
+
         $dto->convert_to_invoice = $request->input('convert_to_invoice');
         $dto->estimate_number = $request->input('estimate_number');
-          $dto->estimate_code = $request->input('estimate_code');
+        $dto->estimate_code = $request->input('estimate_code');
 
 
         $items = $request->input('item', []);
@@ -82,10 +104,43 @@ class InvoiceData
         return $dto;
     }
 
+    /**
+     * BankAccount::toSnapshot() se decrypted snapshot leta hai.
+     * account_number DB me galat/purani APP_KEY se encrypted ho (DecryptException) to:
+     *  - plain digits mile to wahi use karta hai (purane rows),
+     *  - warna clear validation error deta hai (bank account re-save karne ko bolta hai),
+     *    taaki invoice bina account number ke save na ho.
+     */
+    private static function bankSnapshot(BankAccount $bank): array
+    {
+        try {
+            return $bank->toSnapshot();
+        } catch (DecryptException $e) {
+            $raw = (string) $bank->getRawOriginal('account_number');
+
+            if (preg_match('/^[0-9]{6,20}$/', $raw)) {
+                return [
+                    'account_holder_name' => $bank->account_holder_name,
+                    'bank_name'           => $bank->bank_name,
+                    'account_number'      => $raw,
+                    'ifsc_code'           => $bank->ifsc_code,
+                    'branch_name'         => $bank->branch_name,
+                    'account_type'        => $bank->account_type,
+                ];
+            }
+
+            Log::error('Bank account number decrypt failed', [
+                'bank_account_id' => $bank->bank_account_id,
+            ]);
+
+            throw ValidationException::withMessages([
+                'bank_account_id' => 'Selected bank account number could not be read. Please re-save this bank account and try again.',
+            ]);
+        }
+    }
+
     public function toCreateAttributes(string $invoiceCode): array
     {
-
-        
         return [
             'user_id' => $this->userId,
             'client_id' => $this->clientId,
@@ -111,6 +166,9 @@ class InvoiceData
             'invoice_code' => $invoiceCode,
             'template_id' => $this->templateId,
             'display_shipping_status' => $this->displayShippingStatus,
+            'bank_account_id' => $this->bankAccountId,
+            'show_bank_details' => $this->showBankDetails,
+            'bank_details_json' => $this->bankDetailsJson,
         ];
     }
 
@@ -138,6 +196,9 @@ class InvoiceData
             'upi_id' => $this->upiId,
             'template_id' => $this->templateId,
             'display_shipping_status' => $this->displayShippingStatus,
+            'bank_account_id' => $this->bankAccountId,
+            'show_bank_details' => $this->showBankDetails,
+            'bank_details_json' => $this->bankDetailsJson,
         ];
     }
 }

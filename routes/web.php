@@ -25,6 +25,7 @@ use App\Http\Controllers\ExpenseItemController;
 use App\Http\Controllers\ExpenseController;
 use App\Http\Controllers\VersionController;
 use App\Http\Middleware\CheckActiveSubscription;
+use App\Http\Controllers\BankAccountController;
 /*
 |--------------------------------------------------------------------------
 | Web Routes
@@ -374,6 +375,22 @@ Route::middleware(['auth'])->group(function () {
         Route::post('contact', [PolicyController::class, 'storeContact'])->name('policy.store.contact');
     });
 });
+
+
+
+Route::middleware(['auth'])
+    ->prefix('bank-accounts')
+    ->name('bank_account.')
+    ->controller(BankAccountController::class)
+    ->group(function () {
+
+        Route::get('/', 'list')->name('list');                    // listing page
+        Route::get('/options', 'options')->name('options');       // invoice form dropdown (JSON)
+        Route::post('/', 'store')->name('store');                 // add
+        Route::post('/destroy', 'destroy')->name('destroy');      // single + bulk delete
+        Route::put('/{id}', 'update')->name('update');            // edit
+        Route::post('/{id}/default', 'setDefault')->name('default'); // set default
+    });
 
 Route::get('/app-version', [VersionController::class, 'show'])
     ->name('app-version');

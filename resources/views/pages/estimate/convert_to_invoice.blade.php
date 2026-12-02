@@ -178,6 +178,187 @@
         .ie-page .note-editor.note-frame.focused,
         .ie-page .note-editor.note-frame:focus-within { border-color: var(--i1); box-shadow: 0 0 0 4px rgba(99, 102, 241, .12); }
 
+        /* ---------- bank details (inside Schedule & Options card) ---------- */
+        .ie-page .ie-bank {
+            margin-top: 16px;
+            padding-top: 16px;
+            border-top: 1px dashed var(--bd);
+        }
+
+        .ie-page .ie-bank-toggle {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            padding: 12px 14px;
+            border: 1px solid var(--bd);
+            border-radius: 14px;
+            background: var(--soft);
+            transition: border-color .18s, background .18s;
+        }
+
+        .ie-page .ie-bank-toggle:has(#useBankToggle:checked) {
+            border-color: #c7d2fe;
+            background: #f7f8ff;
+        }
+
+        .ie-page .ie-bank-ic {
+            flex: none;
+            width: 34px;
+            height: 34px;
+            display: grid;
+            place-items: center;
+            border-radius: 10px;
+            color: var(--i1);
+            background: #eef2ff;
+        }
+
+        .ie-page .ie-bank-ic svg,
+        .ie-page .ie-bank-ic i { width: 17px; height: 17px; }
+
+        .ie-page .ie-bank-text { min-width: 0; flex: 1; }
+        .ie-page .ie-bank-text b { display: block; font-size: 13.5px; font-weight: 700; color: var(--ink); }
+        .ie-page .ie-bank-text small { display: block; margin-top: 1px; font-size: 12px; line-height: 1.35; color: var(--mut); }
+
+        .ie-page .ie-bank-toggle .form-check-input {
+            flex: none;
+            margin: 0;
+            width: 2.5em;
+            height: 1.3em;
+            cursor: pointer;
+        }
+
+        .ie-page .ie-bank-body { display: none; margin-top: 12px; }
+        .ie-page .ie-bank-body.is-open { display: block; }
+
+        /* selected bank preview */
+        .ie-page .ie-bank-card {
+            display: none;
+            margin-top: 12px;
+            padding: 14px;
+            border: 1px solid var(--bd);
+            border-radius: 14px;
+            background: #fff;
+        }
+
+        .ie-page .ie-bank-card.is-visible { display: block; }
+
+        .ie-page .ie-bank-card-head {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            margin-bottom: 12px;
+            min-width: 0;
+        }
+
+        .ie-page .ie-bank-card-head .ie-bank-ic { width: 36px; height: 36px; }
+        .ie-page .ie-bank-card-head strong {
+            display: block;
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            font-size: 14px;
+            font-weight: 700;
+            color: var(--ink);
+        }
+
+        .ie-page .ie-bank-tag {
+            margin-left: auto;
+            flex: none;
+            display: none;
+            align-items: center;
+            gap: 4px;
+            padding: 2px 9px;
+            border-radius: 99px;
+            border: 1px solid #c7d2fe;
+            background: #eef2ff;
+            font-size: 10.5px;
+            font-weight: 700;
+            color: #4338ca;
+        }
+
+        .ie-page .ie-bank-tag.is-visible { display: inline-flex; }
+
+        .ie-page .ie-bank-grid {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr);
+            gap: 10px;
+        }
+
+        @media (min-width: 576px) {
+            .ie-page .ie-bank-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        }
+
+        .ie-page .ie-bank-grid div { min-width: 0; }
+        .ie-page .ie-bank-grid span {
+            display: block;
+            margin-bottom: 2px;
+            font-size: 11px;
+            font-weight: 600;
+            color: var(--faint);
+        }
+
+        .ie-page .ie-bank-grid b {
+            display: block;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            font-size: 13px;
+            font-weight: 600;
+            color: var(--text);
+        }
+
+        .ie-page .ie-bank-grid b.mono {
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            letter-spacing: .02em;
+        }
+
+        .ie-page .ie-bank-note {
+            margin-top: 10px;
+            display: flex;
+            align-items: flex-start;
+            gap: 8px;
+            font-size: 12px;
+            line-height: 1.4;
+            color: var(--mut);
+        }
+
+        .ie-page .ie-bank-note svg,
+        .ie-page .ie-bank-note i { flex: none; width: 14px; height: 14px; margin-top: 1px; color: var(--faint); }
+
+        /* no bank account added yet */
+        .ie-page .ie-bank-empty {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            padding: 14px;
+            border: 1px dashed #d6dcf5;
+            border-radius: 14px;
+            background: #fff;
+            font-size: 13px;
+            color: var(--mut);
+        }
+
+        .ie-page .ie-bank-empty a {
+            flex: none;
+            margin-left: auto;
+            padding: 7px 14px;
+            border-radius: 10px;
+            background: #eef2ff;
+            font-size: 12.5px;
+            font-weight: 600;
+            color: var(--i1);
+            text-decoration: none;
+            white-space: nowrap;
+        }
+
+        .ie-page .ie-bank-empty a:hover { background: #e0e7ff; }
+
+        @media (max-width: 575.98px) {
+            .ie-page .ie-bank-empty { flex-direction: column; align-items: stretch; text-align: center; }
+            .ie-page .ie-bank-empty a { margin-left: 0; text-align: center; }
+        }
+
         /* ---------- item cards ---------- */
         .ie-page .ie-items { display: flex; flex-direction: column; gap: 12px; }
         .ie-page .ie-items { counter-reset: itm; }
@@ -536,6 +717,13 @@
         ['label' => 'Convert to Invoice']
     ]" />
 
+    @php
+    // Bank details (invoice par dikhane ke liye) - estimate ki bank setting yahan carry hoti hai
+    $bankAccounts = $data['bank_accounts'] ?? [];
+    $invBankId = old('bank_account_id', $data['estimate']->bank_account_id ?? '');
+    $showBank = old('show_bank_details', $data['estimate']->show_bank_details ?? 'N') === 'Y';
+    @endphp
+
     <form action="#" id="invoice-generate" method="POST">
         @csrf
 
@@ -630,6 +818,76 @@
                                 </option>
                                 @endforeach
                             </select>
+                        </div>
+
+                        <!-- Bank Transfer Details -->
+                        <div class="ie-bank">
+
+                            <div class="ie-bank-toggle">
+                                <span class="ie-bank-ic"><i data-lucide="landmark"></i></span>
+                                <div class="ie-bank-text">
+                                    <b>Bank transfer details</b>
+                                    <small>Show your bank account on this invoice so clients can pay by bank transfer</small>
+                                </div>
+                                <div class="form-check form-switch p-0 m-0">
+                                    <input type="hidden" name="show_bank_details" value="N">
+                                    <input class="form-check-input" type="checkbox" role="switch"
+                                        id="useBankToggle" name="show_bank_details" value="Y"
+                                        {{ $showBank ? 'checked' : '' }}>
+                                </div>
+                            </div>
+
+                            <div id="bankWrapper" class="ie-bank-body {{ $showBank ? 'is-open' : '' }}">
+
+                                @if (count($bankAccounts) > 0)
+
+                                <label for="bank_account_id" class="form-label">Select bank account</label>
+                                <select id="bank_account_id" name="bank_account_id" class="form-select" {{ $showBank ? '' : 'disabled' }}>
+                                    <option value="">Please Select</option>
+                                    @foreach ($bankAccounts as $bank)
+                                    <option value="{{ $bank->bank_account_id }}"
+                                        data-bank="{{ $bank->bank_name }}"
+                                        data-holder="{{ $bank->account_holder_name }}"
+                                        data-last4="{{ $bank->account_number_last4 }}"
+                                        data-ifsc="{{ $bank->ifsc_code }}"
+                                        data-branch="{{ $bank->branch_name }}"
+                                        data-default="{{ $bank->is_default ? 1 : 0 }}"
+                                        {{ (string) $invBankId === (string) $bank->bank_account_id ? 'selected' : '' }}>
+                                        {{ $bank->bank_name }} - XXXXXX{{ $bank->account_number_last4 }}{{ $bank->is_default ? ' (Default)' : '' }}
+                                    </option>
+                                    @endforeach
+                                </select>
+
+                                <!-- Selected bank preview -->
+                                <div class="ie-bank-card" id="bankCard">
+                                    <div class="ie-bank-card-head">
+                                        <span class="ie-bank-ic"><i data-lucide="building-2"></i></span>
+                                        <strong id="bc-bank">-</strong>
+                                        <span class="ie-bank-tag" id="bc-default"><i data-lucide="star"></i> Default</span>
+                                    </div>
+                                    <div class="ie-bank-grid">
+                                        <div><span>Account holder</span><b id="bc-holder">-</b></div>
+                                        <div><span>Account number</span><b class="mono" id="bc-acc">-</b></div>
+                                        <div><span>IFSC code</span><b class="mono" id="bc-ifsc">-</b></div>
+                                        <div><span>Branch</span><b id="bc-branch">-</b></div>
+                                    </div>
+                                    <div class="ie-bank-note">
+                                        <i data-lucide="info"></i>
+                                        <span>Full account number will be printed on the invoice. Details are saved with this invoice, so later changes to the bank account will not affect it.</span>
+                                    </div>
+                                </div>
+
+                                @else
+
+                                <div class="ie-bank-empty">
+                                    <i data-lucide="landmark"></i>
+                                    <span>No bank account added yet. Add one to show it on your invoices.</span>
+                                    <a href="{{ route('bank_account.list') }}" target="_blank" rel="noopener">+ Add bank account</a>
+                                </div>
+
+                                @endif
+
+                            </div>
                         </div>
                     </div>
                 </section>
@@ -1086,6 +1344,101 @@
 
 
     <script>
+        // ---- Bank transfer details: toggle + dropdown + preview + validation ----
+        (function() {
+            function renderBankPreview() {
+                const $sel = $('#bank_account_id');
+                if (!$sel.length) return;
+
+                const $opt = $sel.find('option:selected');
+                const on = $('#useBankToggle').is(':checked');
+
+                if (!on || !$sel.val()) {
+                    $('#bankCard').removeClass('is-visible');
+                    return;
+                }
+
+                $('#bc-bank').text($opt.data('bank') || '-');
+                $('#bc-holder').text($opt.data('holder') || '-');
+                $('#bc-acc').text('XXXXXX' + ($opt.data('last4') || ''));
+                $('#bc-ifsc').text($opt.data('ifsc') || '-');
+                $('#bc-branch').text($opt.data('branch') || '-');
+                $('#bc-default').toggleClass('is-visible', Number($opt.data('default')) === 1);
+                $('#bankCard').addClass('is-visible');
+
+                if (window.lucide) lucide.createIcons();
+            }
+
+            function syncBank() {
+                const on = $('#useBankToggle').is(':checked');
+                const $sel = $('#bank_account_id');
+
+                $('#bankWrapper').toggleClass('is-open', on);
+
+                if ($sel.length) {
+                    // disabled select submit nahi hota -> bank_account_id blank jayega
+                    $sel.prop('disabled', !on);
+
+                    // ON karte hi default account auto-select
+                    if (on && !$sel.val()) {
+                        const def = $sel.find('option[data-default="1"]').val();
+                        if (def) $sel.val(def);
+                    }
+
+                    // OFF karte hi purana validation error hata do
+                    if (!on) $sel.removeClass('is-invalid').next('.error').remove();
+                }
+
+                renderBankPreview();
+            }
+
+            // Save se pehle: toggle ON hai to bank account zaroori. true = ok, false = rok do
+            window.validateBankDetails = function() {
+                if (!$('#useBankToggle').is(':checked')) return true;
+
+                const $bank = $('#bank_account_id');
+                let msg = '';
+
+                if (!$bank.length) {
+                    msg = 'Please add a bank account first, or turn off bank transfer details.';
+                } else if (!$bank.val()) {
+                    msg = 'Please select a bank account.';
+                    $bank.addClass('is-invalid').after('<div class="text-danger error">' + msg + '</div>');
+                }
+
+                if (!msg) return true;
+
+                const target = $bank.length ? $bank[0] : document.getElementById('bankWrapper');
+                if (target && target.scrollIntoView) target.scrollIntoView({
+                    behavior: 'smooth',
+                    block: 'center'
+                });
+
+                Swal.fire({
+                    icon: "warning",
+                    title: "Bank account required",
+                    text: msg,
+                    toast: true,
+                    position: "center",
+                    showConfirmButton: false,
+                    timer: 3000
+                });
+
+                return false;
+            };
+
+            $(document).on('change', '#useBankToggle', syncBank);
+            $(document).on('change', '#bank_account_id', function() {
+                $(this).removeClass('is-invalid').next('.error').remove();
+                renderBankPreview();
+            });
+
+            $(document).ready(syncBank);
+        })();
+    </script>
+
+
+    <script>
         $(document).on('click', '.edit-client', function(e) {
             e.preventDefault();
             $('.client-modal-body').empty();
@@ -1466,7 +1819,10 @@
 
                 $('#send_status').val($(this).attr('send-status'))
 
-
+                // Bank details validation
+                $('.error').remove();
+                $('.is-invalid').removeClass('is-invalid');
+                if (!window.validateBankDetails()) return;
 
 
                 // 🛠️ Update textarea values before creating FormData
@@ -1901,6 +2257,11 @@
             e.preventDefault();
 
             $('#send_status').val($(this).attr('send-status'))
+
+            // Bank details validation (toggle ON => bank account zaroori)
+            $('.error').remove();
+            $('.is-invalid').removeClass('is-invalid');
+            if (!window.validateBankDetails()) return;
 
             let formData = new FormData(document.getElementById('invoice-generate'));
 

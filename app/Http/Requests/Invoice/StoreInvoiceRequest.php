@@ -3,6 +3,7 @@
 namespace App\Http\Requests\Invoice;
 
 use App\Http\Requests\JsonRequest;
+use Illuminate\Validation\Rule;
 
 class StoreInvoiceRequest extends JsonRequest
 {
@@ -31,12 +32,17 @@ class StoreInvoiceRequest extends JsonRequest
             }
         }
 
+        // Bank details toggle OFF ho to bank_account_id ignore karo
+        $showBank = $this->input('show_bank_details') === 'Y' ? 'Y' : 'N';
+
         $this->merge([
             'display_shipping_status' => $this->boolean('display_shipping_status') ? 1 : 0,
             'send_status'             => $this->boolean('send_status') ? 1 : 0,
             'is_recurring'            => $this->boolean('is_recurring') ? 1 : 0,
             'paid_status'             => $this->boolean('paid_status') ? 1 : 0,
             'item'                    => $items,
+            'show_bank_details'       => $showBank,
+            'bank_account_id'         => $showBank === 'Y' ? $this->input('bank_account_id') : null,
         ]);
     }
 
@@ -150,7 +156,23 @@ class StoreInvoiceRequest extends JsonRequest
 
             'upi_id' => [
                 'nullable',
-               
+
+            ],
+
+            // Bank transfer details
+            'show_bank_details' => [
+                'nullable',
+                Rule::in(['Y', 'N']),
+            ],
+
+            'bank_account_id' => [
+                'required_if:show_bank_details,Y',
+                'nullable',
+                'integer',
+                // sirf apna aur active bank account
+                Rule::exists('bank_accounts', 'bank_account_id')
+                    ->where('user_id', auth()->id())
+                    ->where('status', 1),
             ],
 
             'frequency' => [
@@ -228,6 +250,11 @@ class StoreInvoiceRequest extends JsonRequest
             'item.*.quantity.required'  => 'Quantity is required.',
             'item.*.rate.required'      => 'Rate is required.',
             'item.*.amount.required'    => 'Amount is required.',
+
+            'show_bank_details.in'        => 'Invalid bank details option.',
+            'bank_account_id.required_if' => 'Please select a bank account.',
+            'bank_account_id.integer'     => 'Invalid bank account.',
+            'bank_account_id.exists'      => 'Selected bank account is invalid or inactive.',
         ];
     }
 

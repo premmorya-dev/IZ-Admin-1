@@ -46,6 +46,18 @@ class InvoiceTemplateService
         $images = array_intersect_key($data, array_flip(self::IMAGE_KEYS));
         $text   = array_diff_key($data, $images);
 
+        // ---- Bank / QR sections (per-invoice, isliye cache ke baad) ----
+        $showBankDetails = trim($data['{{invoice_show_bank_details}}'] ?? '');
+        $qrHtml          = trim($data['{{user_qrcode_image}}'] ?? '');
+
+        $hasBank = $showBankDetails !== 'N';
+        $hasQr   = $this->hasQr($qrHtml);
+
+        // inner sections pehle, outer baad me
+        $templateHtml = $this->toggleSection($templateHtml, 'invoice_show_bank_details', $hasBank);
+        $templateHtml = $this->toggleSection($templateHtml, 'user_qrcode_image', $hasQr);
+        $templateHtml = $this->toggleSection($templateHtml, 'has_payment_details', $hasBank || $hasQr);
+
         // Phase 1: text placeholders (strtr = single pass, sabse fast)
         $html = strtr($templateHtml, $text);
         $html = $this->normalize($html);
@@ -97,6 +109,37 @@ class InvoiceTemplateService
 
             return $this->cleanHtml((string) $content);
         });
+    }
+
+    /**
+     * {{#key}}...{{/key}} section ko show (tags hata ke) ya hide (poora hata ke) karta hai.
+     */
+    private function toggleSection(string $html, string $key, bool $show): string
+    {
+        $k = preg_quote($key, '/');
+
+        if ($show) {
+            return str_replace(["{{#{$key}}}", "{{/{$key}}}"], '', $html);
+        }
+
+        return preg_replace('/\{\{#' . $k . '\}\}.*?\{\{\/' . $k . '\}\}/s', '', $html);
+    }
+
+    /**
+     * QR value khali ho, ya <img> ka src khali ho to false.
+     * Regex sirf src ke shuru tak chalta hai (badi base64 string scan nahi hoti).
+     */
+    private function hasQr(string $qrHtml): bool
+    {
+        if ($qrHtml === '') {
+            return false;
+        }
+
+        if (stripos($qrHtml, '<img') !== false) {
+            return (bool) preg_match('/src\s*=\s*["\']\s*[^"\'\s]/i', $qrHtml);
+        }
+
+        return true;
     }
 
     // Purane shortcode() ka cleanup, same behaviour

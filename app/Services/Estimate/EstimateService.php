@@ -84,7 +84,7 @@ class EstimateService
         $data = [];
 
         $data['currencies'] = DB::table('currencies')->orderBy('currency_name', 'ASC')->get();
-        $data['templates'] = DB::table('templates')->orderBy('template_name', 'ASC')->get();
+        $data['templates'] = DB::table('estimate_templates')->orderBy('template_name', 'ASC')->get();
         $data['upi_payment_id'] = DB::table('upi_payment_id')
             ->where('user_id', Auth::id())
             ->orderBy('upi_name', 'ASC')

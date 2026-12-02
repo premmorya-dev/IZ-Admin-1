@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Kyslik\ColumnSortable\Sortable;
 
 
@@ -63,12 +64,19 @@ class InvoiceModel extends Model
         'paid_at',
         'cancelled_at',
         'overdue_at',
+
+        // Bank transfer details
+        'bank_account_id',
+        'show_bank_details',
+        'bank_details_json',
     ];
 
     // The attributes that should be hidden for arrays.
     protected $hidden = [];
 
     // The attributes that should be cast to native types.
+    // NOTE: bank_details_json par cast nahi lagaya, kyunki DTO me json_encode
+    // karke string bheji ja rahi hai (item_json ki tarah). Cast lagane se double-encode hoga.
     protected $casts = [
         'invoice_date' => 'date',
         'due_date' => 'date',
@@ -100,4 +108,28 @@ class InvoiceModel extends Model
 
 
     ];
+
+    /* ---------- Bank transfer details ---------- */
+
+    public function bankAccount(): BelongsTo
+    {
+        return $this->belongsTo(BankAccount::class, 'bank_account_id', 'bank_account_id');
+    }
+
+    /**
+     * Invoice par dikhane wali bank details (snapshot) array me.
+     * Use: $invoice->bank_details  (null agar toggle OFF ho)
+     */
+    public function getBankDetailsAttribute(): ?array
+    {
+        if ($this->show_bank_details !== 'Y' || empty($this->bank_details_json)) {
+            return null;
+        }
+
+        $data = is_array($this->bank_details_json)
+            ? $this->bank_details_json
+            : json_decode($this->bank_details_json, true);
+
+        return is_array($data) ? $data : null;
+    }
 }

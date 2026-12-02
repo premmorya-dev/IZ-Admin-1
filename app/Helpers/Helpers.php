@@ -219,7 +219,6 @@ if (!function_exists('getShortcode')) {
 
         $doc = $service->getDocumentData($code, $userId);
 
-
         if (!$doc) return [];
 
         $items = json_decode($doc->item_json, false) ?? [];
@@ -328,6 +327,17 @@ if (!function_exists('getShortcode')) {
             '{{' . $type . '_reject_url}}' => url("/") . "/estimate/acceptance/" . $doc->{$service->getAttribute('codeField')} . "?acceptance=false",
             '{{paid_water_mark}}' => $paid_water_mark,
 
+            //bank details
+
+             '{{' . $type . '_account_holder_name}}' => $doc->account_holder_name,
+             '{{' . $type . '_bank_name}}' => $doc->bank_name,
+             '{{' . $type . '_account_number}}' => $doc->account_number,
+             '{{' . $type . '_account_number_last4}}' => $doc->account_number_last4,
+             '{{' . $type . '_ifsc_code}}' => $doc->ifsc_code,
+             '{{' . $type . '_branch_name}}' => $doc->branch_name,
+             '{{' . $type . '_account_type}}' => $doc->account_type,
+             '{{' . $type . '_show_bank_details}}' => $doc->show_bank_details,
+              
             // Client or vendor
             '{{' . $party . '_name}}' => $doc->{$party . '_name'} ?? '',
             '{{' . $party . '_company_name}}' => $doc->{$party . '_company_name'} ?? $doc->{$party . '_name'} ?? '',
@@ -378,7 +388,7 @@ if (!function_exists('getShortcode')) {
             '{{user_logo_image}}' => $logo_image
         ];
 
-        // dd($return_array);
+      
 
         return $return_array;
     }

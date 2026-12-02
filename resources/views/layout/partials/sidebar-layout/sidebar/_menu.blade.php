@@ -221,8 +221,16 @@
     box-shadow: inset 0 0 0 1px rgba(var(--tone), .28);
 }
 
+/* title on first line, WhatsApp badge on the line below */
+.app-sidebar .help-link .help-text {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
+    min-width: 0;
+}
+
 .app-sidebar .help-link .help-badge {
-    margin-left: auto;
     display: inline-flex;
     align-items: center;
     gap: 5px;
@@ -349,6 +357,30 @@
     border-radius: 2px;
 }
 
+/* small icon inside sub menu items */
+.app-sidebar .menu .menu-sub-accordion .menu-item .menu-link.has-sub-icon { gap: 10px; }
+
+.app-sidebar .menu-sub-icon {
+    width: 16px;
+    height: 16px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--sb-muted);
+    transition: color .18s;
+}
+
+.app-sidebar .menu-sub-icon svg,
+.app-sidebar .menu-sub-icon i {
+    width: 15px;
+    height: 15px;
+    stroke-width: 1.9;
+}
+
+.app-sidebar .menu-sub-accordion .menu-link:hover .menu-sub-icon { color: var(--sb-text-strong); }
+.app-sidebar .menu-sub-accordion .menu-item.active > .menu-link .menu-sub-icon { color: #A5B4FC; }
+
 
 /* ---------- Collapsed / icon-only ---------- */
 .app-sidebar-collapse .menu-title,
@@ -356,12 +388,12 @@
 .app-sidebar-collapse .upgrade-text,
 .app-sidebar-collapse .upgrade-arrow,
 .app-sidebar-collapse .menu-arrow,
-.app-sidebar-collapse .help-badge,
+.app-sidebar-collapse .help-text,
 [data-kt-app-sidebar-minimize="on"] .app-sidebar:not(:hover) .menu-title,
 [data-kt-app-sidebar-minimize="on"] .app-sidebar:not(:hover) .menu-heading,
 [data-kt-app-sidebar-minimize="on"] .app-sidebar:not(:hover) .upgrade-text,
 [data-kt-app-sidebar-minimize="on"] .app-sidebar:not(:hover) .upgrade-arrow,
-[data-kt-app-sidebar-minimize="on"] .app-sidebar:not(:hover) .help-badge,
+[data-kt-app-sidebar-minimize="on"] .app-sidebar:not(:hover) .help-text,
 [data-kt-app-sidebar-minimize="on"] .app-sidebar:not(:hover) .menu-arrow { display: none; }
 
 .app-sidebar-collapse .menu-link,
@@ -542,7 +574,7 @@
                 </a>
             </div>
 
-            <div data-kt-menu-trigger="click" class="menu-item menu-accordion {{ request()->routeIs(['settings.*','tax.*','discount.*','upi_id.*']) ? 'show' : '' }}">
+            <div data-kt-menu-trigger="click" class="menu-item menu-accordion {{ request()->routeIs(['settings.*','tax.*','discount.*','upi_id.*','bank_account.*']) ? 'show' : '' }}">
                 <span class="menu-link">
                     <span class="menu-icon icon-settings"><i data-lucide="settings"></i></span>
                     <span class="menu-title">Business settings</span>
@@ -550,23 +582,33 @@
                 </span>
                 <div class="menu-sub menu-sub-accordion">
                     <div class="menu-item {{ request()->routeIs('settings.*') ? 'active' : '' }}">
-                        <a class="menu-link" href="{{ route('settings.edit') }}">
+                        <a class="menu-link has-sub-icon" href="{{ route('settings.edit') }}">
+                            <span class="menu-sub-icon"><i data-lucide="building-2"></i></span>
                             <span class="menu-title">Business info</span>
                         </a>
                     </div>
                     <div class="menu-item {{ request()->routeIs('tax.*') ? 'active' : '' }}">
-                        <a class="menu-link" href="{{ route('tax.list') }}">
+                        <a class="menu-link has-sub-icon" href="{{ route('tax.list') }}">
+                            <span class="menu-sub-icon"><i data-lucide="percent"></i></span>
                             <span class="menu-title">Tax</span>
                         </a>
                     </div>
                     <div class="menu-item {{ request()->routeIs('discount.*') ? 'active' : '' }}">
-                        <a class="menu-link" href="{{ route('discount.list') }}">
+                        <a class="menu-link has-sub-icon" href="{{ route('discount.list') }}">
+                            <span class="menu-sub-icon"><i data-lucide="tag"></i></span>
                             <span class="menu-title">Discount</span>
                         </a>
                     </div>
                     <div class="menu-item {{ request()->routeIs('upi_id.*') ? 'active' : '' }}">
-                        <a class="menu-link" href="{{ route('upi_id.list') }}">
+                        <a class="menu-link has-sub-icon" href="{{ route('upi_id.list') }}">
+                            <span class="menu-sub-icon"><i data-lucide="qr-code"></i></span>
                             <span class="menu-title">UPI IDs</span>
+                        </a>
+                    </div>
+                    <div class="menu-item {{ request()->routeIs('bank_account.*') ? 'active' : '' }}">
+                        <a class="menu-link has-sub-icon" href="{{ route('bank_account.list') }}">
+                            <span class="menu-sub-icon"><i data-lucide="landmark"></i></span>
+                            <span class="menu-title">Bank Accounts</span>
                         </a>
                     </div>
                 </div>
@@ -582,8 +624,10 @@
                 <a href="https://wa.me/918750101087?text=Hi%20I%20need%20help%20with%20Invoicezy"
                     target="_blank" rel="noopener noreferrer" class="menu-link help-link" id="help-center">
                     <span class="menu-icon icon-help"><i data-lucide="life-buoy"></i></span>
-                    <span class="menu-title">Help Center</span>
-                    <span class="help-badge">WhatsApp</span>
+                    <span class="help-text">
+                        <span class="menu-title">Help Center</span>
+                        <span class="help-badge">WhatsApp</span>
+                    </span>
                 </a>
             </div>
 

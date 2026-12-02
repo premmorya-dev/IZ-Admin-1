@@ -25,6 +25,9 @@ use App\Services\Estimate\EstimateService as EstimateModuleService;
 use App\Services\Estimate\EstimateShareService;
 
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Contracts\Encryption\DecryptException;
+use App\Models\BankAccount;
 
 
 class EstimateController extends Controller
@@ -205,6 +208,8 @@ class EstimateController extends Controller
 
         $data = $estimateService->getCreateData();
 
+        $data['bank_accounts'] = $this->getBankAccounts();
+
         return view('pages/estimate.add', compact('data'));
     }
 
@@ -217,6 +222,8 @@ class EstimateController extends Controller
             return abort(404);
         }
 
+        $data['bank_accounts'] = $this->getBankAccounts();
+
         return view('pages/estimate.edit', compact('data'));
     }
 
@@ -227,6 +234,9 @@ class EstimateController extends Controller
         if (empty($data)) {
             return abort(404);
         }
+
+        // Invoice form bhi bank dropdown padhta hai
+        $data['bank_accounts'] = $this->getBankAccounts();
 
         return view('pages/estimate.convert_to_invoice', compact('data'));
     }
@@ -240,13 +250,132 @@ class EstimateController extends Controller
         return $code;
     }
 
+    /* ======================================================================
+     | Bank details helpers
+     * ==================================================================== */
+
+    /**
+     * Current user ke active bank accounts (default pehle).
+     */
+    private function getBankAccounts()
+    {
+        return BankAccount::forUser(auth()->user()->user_id)
+            ->active()
+            ->orderByDesc('is_default')
+            ->get();
+    }
+
+    /**
+     * store/update dono ke liye bank validation rules.
+     */
+    private function bankRules(): array
+    {
+        return [
+            'show_bank_details' => 'nullable|in:Y,N',
+            'bank_account_id'   => [
+                'nullable',
+                'required_if:show_bank_details,Y',
+                Rule::exists('bank_accounts', 'bank_account_id')
+                    ->where('user_id', auth()->user()->user_id),
+            ],
+        ];
+    }
+
+    private function bankMessages(): array
+    {
+        return [
+            'bank_account_id.required_if' => 'Please select a bank account to show on the estimate.',
+            'bank_account_id.exists'      => 'Selected bank account is invalid.',
+        ];
+    }
+
+    /**
+     * Bank details ka payload banata hai.
+     * Toggle OFF ho to sab kuch clear (null) kar deta hai.
+     * ON ho to bank account ka snapshot estimate me save hota hai,
+     * taaki baad me bank account badalne par purana estimate na badle.
+     */
+    private function bankPayload(Request $request): array
+    {
+        $empty = [
+            'show_bank_details' => 'N',
+            'bank_account_id'   => null,
+            'bank_details_json' => null,
+        ];
+
+        if ($request->input('show_bank_details') !== 'Y' || !$request->filled('bank_account_id')) {
+            return $empty;
+        }
+
+        // Ownership check: sirf isi user ka active account
+        $bank = BankAccount::forUser(auth()->user()->user_id)
+            ->active()
+            ->where('bank_account_id', $request->input('bank_account_id'))
+            ->first();
+
+        if (!$bank) {
+            return $empty;
+        }
+
+        return [
+            'show_bank_details' => 'Y',
+            'bank_account_id'   => $bank->bank_account_id,
+            // Snapshot: invoice ki tarah json string (model me cast nahi hai)
+            'bank_details_json' => json_encode($this->bankSnapshot($bank)),
+        ];
+    }
+
+    /**
+     * BankAccount::toSnapshot() se decrypted snapshot leta hai.
+     * account_number DB me galat/purani key se encrypted ho (DecryptException) to:
+     *  - plain digits mile to wahi use karta hai (purane rows),
+     *  - warna user ko clear error deta hai (re-save karne ko bolta hai).
+     */
+    private function bankSnapshot(BankAccount $bank): array
+    {
+        try {
+            return $bank->toSnapshot();
+        } catch (DecryptException $e) {
+            $raw = (string) $bank->getRawOriginal('account_number');
+
+            if (preg_match('/^[0-9]{6,20}$/', $raw)) {
+                return [
+                    'account_holder_name' => $bank->account_holder_name,
+                    'bank_name'           => $bank->bank_name,
+                    'account_number'      => $raw,
+                    'ifsc_code'           => $bank->ifsc_code,
+                    'branch_name'         => $bank->branch_name,
+                    'account_type'        => $bank->account_type,
+                ];
+            }
+
+            Log::channel('admin')->error('Bank account number decrypt failed', [
+                'bank_account_id' => $bank->bank_account_id,
+            ]);
+
+            throw ValidationException::withMessages([
+                'bank_account_id' => 'Selected bank account number could not be read. Please re-save this bank account and try again.',
+            ]);
+        }
+    }
+
+
+    /**
+     * Bank details ko estimate me alag step me save karta hai
+     * (main create/update ke array me merge nahi hota).
+     */
+    private function saveBankDetails(EstimateModel $estimate, array $bankPayload): void
+    {
+        $estimate->update($bankPayload);
+    }
+
 
     public function update(Request $request)
     {
 
 
         try {
-            $validator = Validator::make($request->all(), [
+            $validator = Validator::make($request->all(), array_merge([
                 'client_id' => 'required',
                 'estimate_number' => [
                     'required',
@@ -259,7 +388,7 @@ class EstimateController extends Controller
                 'template_id' => 'required',
                 'issue_date' => 'required|date',
                 'expiry_date' => 'required|date',
-            ], [
+            ], $this->bankRules()), array_merge([
                 'client_id.required' => 'Please select a client for the estimate.',
                 'estimate_number.required' => 'estimate number is required.',
                 'estimate_number.max' => 'estimate number should not exceed 255 characters.',
@@ -270,7 +399,7 @@ class EstimateController extends Controller
                 'issue_date.date' => 'estimate date must be a valid date.',
                 'expiry_date.required' => 'Due date is required.',
                 'expiry_date.date' => 'Due date must be a valid date.',
-            ]);
+            ], $this->bankMessages()));
 
             if ($validator->fails()) {
                 return response()->json([
@@ -278,6 +407,9 @@ class EstimateController extends Controller
                     'errors' => $validator->errors()
                 ], 200);
             }
+
+            // Bank payload pehle hi bana lo (decrypt error aaye to main update se pehle hi ruk jaye)
+            $bankPayload = $this->bankPayload($request);
 
             $userId = Auth::id();
 
@@ -304,7 +436,7 @@ class EstimateController extends Controller
             }
 
 
-            // Update estimate fields
+            // Update estimate fields (+ bank details snapshot)
             $estimate->update([
                 'client_id'        => $request->input('client_id'),
                 'estimate_number'   => $request->input('estimate_number'),
@@ -331,6 +463,9 @@ class EstimateController extends Controller
                 'template_id'      => $request->input('template_id'),
                 'display_shipping_status'      => $request->input('display_shipping_status') == 'on' ? 'Y' : 'N',
             ]);
+
+            // Bank details: alag se update (main update ke saath merge nahi)
+            $this->saveBankDetails($estimate, $bankPayload);
 
             // Optional: Send status update logic
             if ($request->has('send_status') && $request->input('send_status') == 'true') {
@@ -368,8 +503,8 @@ class EstimateController extends Controller
 
             return response()->json([
                 'error' => 1,
-                'errors' => $e->validator->errors()
-            ], 422);
+                'errors' => $e->errors()
+            ], 200);
         }
     }
 
@@ -380,14 +515,14 @@ class EstimateController extends Controller
     {
 
         try {
-            $validator = Validator::make($request->all(), [
+            $validator = Validator::make($request->all(), array_merge([
                 'client_id' => 'required',
                 'estimate_number' => 'required|string|max:255|unique:estimates,estimate_number',
                 'currency_code' => 'required',
                 'template_id' => 'required',
                 'issue_date' => 'required|date',
                 'expiry_date' => 'required|date',
-            ], [
+            ], $this->bankRules()), array_merge([
                 'client_id.required' => 'Please select a client for the estimate.',
                 'estimate_number.required' => 'estimate number is required.',
                 'estimate_number.max' => 'estimate number should not exceed 255 characters.',
@@ -398,7 +533,7 @@ class EstimateController extends Controller
                 'issue_date.date' => 'estimate date must be a valid date.',
                 'expiry_date.required' => 'Due date is required.',
                 'expiry_date.date' => 'Due date must be a valid date.',
-            ]);
+            ], $this->bankMessages()));
 
             if ($validator->fails()) {
                 return response()->json([
@@ -406,6 +541,9 @@ class EstimateController extends Controller
                     'errors' => $validator->errors()
                 ], 200);
             }
+
+            // Bank payload pehle hi bana lo (decrypt error aaye to estimate create hone se pehle hi ruk jaye)
+            $bankPayload = $this->bankPayload($request);
 
             $data = $validator->validated();
             // Retrieve data from the request
@@ -480,6 +618,9 @@ class EstimateController extends Controller
             // Get the last inserted ID (estimate_id)
             $lastInsertedId = $estimate->estimate_id;
 
+            // Bank details: estimate insert hone ke baad alag se save
+            $this->saveBankDetails($estimate, $bankPayload);
+
             $this->documentSequenceService->generate(auth()->id(), 'estimate');
 
             if ($request->has('send_status') && $request->input('send_status') == 'true') {
@@ -534,8 +675,8 @@ class EstimateController extends Controller
 
             return response()->json([
                 'error' => 1,
-                'errors' => $e->validator->errors()
-            ], 422);
+                'errors' => $e->errors()
+            ], 200);
         }
     }
     public function estimateAcceptance(Request $request, $estimate_code)
@@ -576,30 +717,64 @@ class EstimateController extends Controller
     }
 
 
-    public function viewModel(Request $request)
+    /* ======================================================================
+     | Template rendering (viewModel / download / downloadMultiple teeno yahin se)
+     * ==================================================================== */
+
+    /**
+     * shortcode() wrapper: $userId ho to 4th arg ke saath, warna bina (auth user ke liye).
+     */
+    private function estimateShortcode(string $estimate_code, string $content, $userId = null)
     {
+        return $userId === null
+            ? shortcode('estimate', $estimate_code, $content)
+            : shortcode('estimate', $estimate_code, $content, $userId);
+    }
 
+    /**
+     * Template ka final HTML banata hai:
+     *  1. shipping section show/hide
+     *  2. bank details / QR / has_payment_details sections show/hide
+     *  3. cleanHtml + shortcode replace
+     */
+    private function buildEstimateHtml(string $estimate_code, $template, $userId = null): string
+    {
+        $template_content = (string) ($template->content ?? '');
 
-        $estimate_code = $request->input('estimate_code');
-        $estimate_template_id =  shortcode('estimate', $estimate_code, "{{estimate_template_id}}");
-
-        $template =  DB::table('estimate_templates')->where('template_id', $estimate_template_id)->first();
-
-        $display_shipping_status = shortcode('estimate', $estimate_code, '{{display_shipping_status}}');
+        // ---- Shipping ----
+        $display_shipping_status = $this->estimateShortcode($estimate_code, '{{display_shipping_status}}', $userId);
 
         if ($display_shipping_status == 'N') {
-            $template_content = preg_replace('/\{\{#shipping\}\}.*?\{\{\/shipping\}\}/s', '', $template->content);
+            $template_content = preg_replace('/\{\{#shipping\}\}.*?\{\{\/shipping\}\}/s', '', $template_content);
         } else {
-            $template_content = str_replace(
-                ['{{#shipping}}', '{{/shipping}}'],
-                '',
-                $template->content
-            );
+            $template_content = str_replace(['{{#shipping}}', '{{/shipping}}'], '', $template_content);
         }
-        $html = $this->cleanHtml((string) ($template_content ?? ''));
 
+        // ---- Bank / QR sections ----
+        $show_bank_details = trim((string) $this->estimateShortcode($estimate_code, '{{estimate_show_bank_details}}', $userId));
+        $qr_html           = trim((string) $this->estimateShortcode($estimate_code, '{{user_qrcode_image}}', $userId));
 
-        $html =  shortcode('estimate', $estimate_code, $html);
+        $has_bank = $show_bank_details !== 'N';
+        $has_qr   = $this->hasQr($qr_html);
+
+        // inner sections pehle, outer baad me
+        $template_content = $this->toggleSection($template_content, 'estimate_show_bank_details', $has_bank);
+        $template_content = $this->toggleSection($template_content, 'user_qrcode_image', $has_qr);
+        $template_content = $this->toggleSection($template_content, 'has_payment_details', $has_bank || $has_qr);
+
+        $html = $this->cleanHtml($template_content);
+
+        return (string) $this->estimateShortcode($estimate_code, $html, $userId);
+    }
+
+    public function viewModel(Request $request)
+    {
+        $estimate_code = $request->input('estimate_code');
+        $estimate_template_id = shortcode('estimate', $estimate_code, "{{estimate_template_id}}");
+
+        $template = DB::table('estimate_templates')->where('template_id', $estimate_template_id)->first();
+
+        $html = $this->buildEstimateHtml($estimate_code, $template);
 
         return response()->json([
             "error" => 0,
@@ -608,6 +783,30 @@ class EstimateController extends Controller
         ]);
     }
 
+    private function toggleSection(string $html, string $key, bool $show): string
+    {
+        $k = preg_quote($key, '/');
+
+        if ($show) {
+            return str_replace(["{{#{$key}}}", "{{/{$key}}}"], '', $html);
+        }
+
+        return preg_replace('/\{\{#' . $k . '\}\}.*?\{\{\/' . $k . '\}\}/s', '', $html);
+    }
+
+    private function hasQr(string $qr_html): bool
+    {
+        if ($qr_html === '') {
+            return false;
+        }
+
+        // <img> aaya hai to src khali nahi hona chahiye
+        if (stripos($qr_html, '<img') !== false) {
+            return (bool) preg_match('/src\s*=\s*["\']\s*[^"\'\s][^"\']*["\']/i', $qr_html);
+        }
+
+        return true;
+    }
     public function cleanHtml(string $html): string
     {
         $html = preg_replace([
@@ -666,26 +865,17 @@ class EstimateController extends Controller
                 $template = DB::table('estimate_templates')->where('template_id', $estimate_template_id)->first();
                 if (!$template) continue;
 
-                // Clean and parse template HTML
-                $html = preg_replace([
-                    '/\>[^\S ]+/s',
-                    '/[^\S ]+\</s',
-                    '/(\s)+/s',
-                    '/<!--(.|\s)*?-->/'
-                ], ['>', '<', '\\1', ''], $template->content);
-
-                $html = preg_replace([
-                    '/>\s+</',
-                    '/\s{2,}/',
-                    '/<!--(.*?)-->/'
-                ], ['><', ' ', ''], $html);
-
-                $html = shortcode('estimate', $estimate_code, $html);
+                // Shipping + bank/QR sections + clean + shortcode (single place)
+                $html = $this->buildEstimateHtml($estimate_code, $template);
 
                 // Generate PDF content
                 $pdf = Pdf::loadHTML($html)
                     ->setPaper('a4', 'portrait')
-                    ->setWarnings(false);
+                    ->setWarnings(false)
+                    ->setOptions([
+                        'isHtml5ParserEnabled' => true,
+                        'isRemoteEnabled' => true,
+                    ]);
                 $pdfContent = $pdf->output();
 
                 // Ensure unique filename in zip
@@ -710,23 +900,19 @@ class EstimateController extends Controller
 
         $user  = DB::table('estimates')->where('estimate_code', $estimate_code)->select('user_id')->first();
 
+        if (!$user) {
+            abort(404);
+        }
+
         $estimate_template_id =  shortcode('estimate', $estimate_code, "{{estimate_template_id}}",  $user->user_id);
         $template =  DB::table('estimate_templates')->where('template_id', $estimate_template_id)->first();
 
-        $display_shipping_status = shortcode('estimate', $estimate_code, '{{display_shipping_status}}', $user->user_id);
-
-        if ($display_shipping_status == 'N') {
-            $template_content = preg_replace('/\{\{#shipping\}\}.*?\{\{\/shipping\}\}/s', '', $template->content);
-        } else {
-            $template_content = str_replace(
-                ['{{#shipping}}', '{{/shipping}}'],
-                '',
-                $template->content
-            );
+        if (!$template) {
+            abort(404);
         }
-        $html = $this->cleanHtml((string) ($template_content ?? ''));
 
-        $html =  shortcode('estimate', $estimate_code, $html, $user->user_id);
+        // Public/secure link se bhi chalta hai, isliye owner ka user_id pass karna zaroori hai
+        $html = $this->buildEstimateHtml($estimate_code, $template, $user->user_id);
 
         $pdf = Pdf::loadHTML($html)
             ->setPaper('a4', 'portrait')

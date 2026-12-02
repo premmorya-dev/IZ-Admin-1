@@ -4,6 +4,9 @@ namespace App\Services;
 
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Contracts\Encryption\DecryptException;
 use Carbon\Carbon;
 use SimpleSoftwareIO\QrCode\Facades\QrCode;
 use Illuminate\Support\Str;
@@ -41,6 +44,13 @@ abstract class DocumentService
             ->select(
                 "{$this->table}.*",
                 'settings.*',
+                'bank_accounts.account_holder_name',
+                'bank_accounts.bank_name',
+                'bank_accounts.account_number',
+                'bank_accounts.account_number_last4',
+                'bank_accounts.ifsc_code',
+                'bank_accounts.branch_name',
+                'bank_accounts.account_type',
                 "{$partyTable}.*",
                 'users.*',
                 'mobile_country_list.country_code',
@@ -69,14 +79,16 @@ abstract class DocumentService
             )
             ->leftJoin('settings', 'settings.user_id', "{$this->table}.user_id")
             ->leftJoin($partyTable, "{$partyTable}.{$partyKey}", "{$this->table}.{$partyKey}")
+            ->leftJoin('bank_accounts', "bank_accounts.bank_account_id", "{$this->table}.bank_account_id")
             ->leftJoin('users', "{$partyTable}.user_id", "{$this->table}.user_id")
             ->leftJoin('mobile_country_list', 'mobile_country_list.mobile_country_code_id', 'users.mobile_country_code_id')
             ->where("{$this->table}.{$this->codeField}", $code)
             ->where('users.user_id', $userId)
             ->first();
 
-           
-
+        if (!$document) {
+            return null;
+        }
 
         if ($partyTable  == 'clients') {
             if ($document->user_state_id == $document->client_state_id) {
@@ -94,26 +106,31 @@ abstract class DocumentService
             }
         }
 
+        // Bank transfer details (plain, safe) -> $document->bank_details (array | null)
+        $document->bank_details = $this->resolveBankDetails($document);
 
-
-
-
-
-        if (!$document) {
-            return null;
-        }
+        // Joined bank_accounts columns me account_number encrypted aata hai (query builder par cast nahi chalta).
+        // Isliye in columns ko plain/snapshot values se replace kar do, taaki
+        // {{..._account_number}} jaisa koi bhi placeholder $document->account_number padhe to plain number mile.
+        $bd = $document->bank_details ?? [];
+        $document->account_holder_name  = $bd['account_holder_name'] ?? '';
+        $document->bank_name            = $bd['bank_name'] ?? '';
+        $document->account_number       = $bd['account_number'] ?? '';
+        $document->account_number_last4 = $bd['account_number_last4'] ?? '';
+        $document->ifsc_code            = $bd['ifsc_code'] ?? '';
+        $document->branch_name          = $bd['branch_name'] ?? '';
+        $document->account_type         = $bd['account_type'] ?? '';
 
         // Fetch country and state names
         $document->{"{$partyAlias}_country"} = optional(DB::table('countries')->where('country_id', $document->{"{$partyAlias}_country_id"})->first())->country_name ?? '';
         $document->{"{$partyAlias}_state"} = optional(DB::table('country_states')->where('state_id', $document->{"{$partyAlias}_state_id"})->first())->state_name ?? '';
 
-        if(!empty($document->{"place_of_supply"})){
-                $document->{"{$partyAlias}_place_of_supply"} = optional(DB::table('country_states')->where('state_id', $document->{"place_of_supply"})->first())->state_name ?? '';
-
-        }else{
-              $document->{"{$partyAlias}_place_of_supply"} = '';
+        if (!empty($document->{"place_of_supply"})) {
+            $document->{"{$partyAlias}_place_of_supply"} = optional(DB::table('country_states')->where('state_id', $document->{"place_of_supply"})->first())->state_name ?? '';
+        } else {
+            $document->{"{$partyAlias}_place_of_supply"} = '';
         }
-       
+
         if ($partyTable  == 'clients') {
             $document->client_shipping_country = optional(DB::table('countries')->where('country_id', $document->shipping_country_id)->first())->country_name ?? '';
             $document->client_shipping_state = optional(DB::table('country_states')->where('state_id', $document->shipping_state_id)->first())->state_name ?? '';
@@ -210,7 +227,7 @@ abstract class DocumentService
             // Use the saved PNG for both the PDF and regular image URL.
             if (is_file(public_path($savedPath))) {
                 $document->qr_code_path = $savedPath;
-              
+
                 $qr_base64 = 'data:image/png;base64,'
                     . base64_encode(file_get_contents(public_path($savedPath)));
 
@@ -225,8 +242,72 @@ abstract class DocumentService
 
         // Get currency symbol
         $document->currency_symbol = optional(DB::table('currencies')->where('currency_code', $document->currency_code)->first())->currency_symbol ?? '';
- 
+
         return $document;
+    }
+
+    /**
+     * Document par dikhane wali bank details (plain values) deta hai.
+     *
+     * Order:
+     *  1. Document ka saved snapshot (bank_details_json) - isme number pehle se plain/decrypted hota hai,
+     *     aur bank account badalne par purana document nahi badalta.
+     *  2. Snapshot na ho to joined bank_accounts row; account_number ko safely decrypt karta hai
+     *     (galat/purani APP_KEY par DecryptException pakad leta hai, plain digits ho to wahi use karta hai).
+     *
+     * Toggle OFF (show_bank_details != 'Y') ho to null.
+     */
+    protected function resolveBankDetails($document): ?array
+    {
+        if (($document->show_bank_details ?? 'N') !== 'Y') {
+            return null;
+        }
+
+        // 1) Snapshot
+        if (!empty($document->bank_details_json)) {
+            $snapshot = is_array($document->bank_details_json)
+                ? $document->bank_details_json
+                : json_decode($document->bank_details_json, true);
+
+            if (is_array($snapshot) && !empty($snapshot['account_number'])) {
+                $snapshot['account_number'] = (string) $snapshot['account_number'];
+                $snapshot['account_number_last4'] = substr($snapshot['account_number'], -4);
+                return $snapshot;
+            }
+        }
+
+        // 2) Live bank account (join)
+        $raw = (string) ($document->account_number ?? '');
+        $number = '';
+
+        if ($raw !== '') {
+            try {
+                $number = Crypt::decryptString($raw);
+            } catch (DecryptException $e) {
+                if (preg_match('/^[0-9]{6,20}$/', $raw)) {
+                    $number = $raw; // purane rows: plain text
+                } else {
+                    Log::error('Bank account number decrypt failed', [
+                        'table'           => $this->table,
+                        'bank_account_id' => $document->bank_account_id ?? null,
+                    ]);
+                }
+            }
+        }
+
+        if ($number === '' && empty($document->bank_name)) {
+            return null;
+        }
+
+        return [
+            'account_holder_name'  => $document->account_holder_name ?? '',
+            'bank_name'            => $document->bank_name ?? '',
+            'account_number'       => $number,
+            'account_number_last4' => $number !== '' ? substr($number, -4) : ($document->account_number_last4 ?? ''),
+            'ifsc_code'            => $document->ifsc_code ?? '',
+            'branch_name'          => $document->branch_name ?? '',
+            'account_type'         => $document->account_type ?? '',
+        ];
     }
 
     public function generateDynamicItemRows($items, $currencySymbol)
