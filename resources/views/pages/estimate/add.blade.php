@@ -750,6 +750,10 @@
 
 
         <div class="ie-page">
+
+            <!-- Fallback: un errors ke liye jinka field page par nahi hai -->
+            <div id="form-error-summary" class="alert alert-danger d-none mb-3"></div>
+
             <div class="ie-grid">
 
                 <!-- 1. Client & addresses -->
@@ -785,7 +789,7 @@
 
                             <div class="col-lg-6 col-md-6">
                                 <x-date
-                                    id="expiry_date"
+                                    id="issue_date"
                                     name="issue_date"
                                     label="Issue Date"
                                     icon="calendar-event"
@@ -1380,9 +1384,12 @@
                         const def = $sel.find('option[data-default="1"]').val();
                         if (def) $sel.val(def);
                     }
+                }
 
-                    // OFF karte hi purana validation error hata do
-                    if (!on) $sel.removeClass('is-invalid').next('.error').remove();
+                // toggle OFF -> bank ka purana error hata do
+                if (!on) {
+                    $sel.removeClass('is-invalid');
+                    $('#bankWrapper > .error').remove();
                 }
 
                 renderBankPreview();
@@ -1390,7 +1397,9 @@
 
             $(document).on('change', '#useBankToggle', syncBank);
             $(document).on('change', '#bank_account_id', function() {
-                $(this).removeClass('is-invalid').next('.error').remove();
+                // error select ke just neeche #bankWrapper ka direct child hota hai
+                $(this).removeClass('is-invalid');
+                $('#bankWrapper > .error').remove();
                 renderBankPreview();
             });
 
@@ -1512,6 +1521,54 @@
     <script>
         const editors = {};
 
+        // ---- Validation errors: har error apne field ke neeche ----
+        // Laravel key "item.1.name"  ->  [name="item[1][name]"]
+        function fieldSelector(field) {
+            const p = field.split('.');
+            return '[name="' + p[0] + p.slice(1).map(function(k) {
+                return '[' + k + ']';
+            }).join('') + '"]';
+        }
+
+        function showFieldError(field, message) {
+            const html = '<div class="text-danger error small mt-1">' + message + '</div>';
+
+            // notes / terms alag tab mein hain -> error wala tab khol do
+            if (field === 'notes') $('.ie-tab[data-target="#notes-section"]').trigger('click');
+            if (field === 'terms') $('.ie-tab[data-target="#terms-section"]').trigger('click');
+
+            // visible field pehle; na mile to hidden field (jaise client_id) par pehle jaisa hi
+            const $all = $(fieldSelector(field));
+            let $f = $all.not('[type="hidden"]').first();
+            if (!$f.length) $f = $all.first();
+
+            if ($f.length) {
+                $f.addClass('is-invalid');
+
+                if ($f.hasClass('select2-hidden-accessible')) {
+                    $f.next('.select2-container').after(html);
+                } else if ($f.next('.note-editor').length) { // summernote (notes / terms / description)
+                    $f.next('.note-editor').after(html);
+                } else if ($f.closest('.input-group').length) {
+                    $f.closest('.input-group').after(html);
+                } else {
+                    $f.after(html);
+                }
+                return;
+            }
+
+            // ---- field page par hai hi nahi ----
+            if (field === 'bank_account_id') {
+                // bank account add hi nahi hai (list khali) -> "No bank account" box ke neeche
+                $('#bankWrapper').addClass('is-open').append(html);
+            } else if (field === 'item' || field.indexOf('item.') === 0) {
+                $('#form-container').after(html);
+            } else {
+                // koi error chhoot na jaye -> page ke top par
+                $('#form-error-summary').removeClass('d-none').append('<div>' + message + '</div>');
+            }
+        }
+
         document.addEventListener("DOMContentLoaded", function() {
             $('#id_estimate_notes').summernote({
                 placeholder: 'Enter notes...',
@@ -1557,6 +1614,7 @@
                 // ---- Bank details validation (toggle ON => bank account zaroori) ----
                 $('.error').remove();
                 $('.is-invalid').removeClass('is-invalid');
+                $('#form-error-summary').addClass('d-none').empty();
 
                 if ($('#useBankToggle').is(':checked')) {
                     const $bank = $('#bank_account_id');
@@ -1566,10 +1624,12 @@
                         bankMsg = 'Please add a bank account first, or turn off bank transfer details.';
                     } else if (!$bank.val()) {
                         bankMsg = 'Please select a bank account.';
-                        $bank.addClass('is-invalid').after('<div class="text-danger error">' + bankMsg + '</div>');
                     }
 
                     if (bankMsg) {
+                        // select ke neeche (ya "No bank account" box ke neeche)
+                        showFieldError('bank_account_id', bankMsg);
+
                         const target = $bank.length ? $bank[0] : document.getElementById('bankWrapper');
                         if (target && target.scrollIntoView) target.scrollIntoView({
                             behavior: 'smooth',
@@ -1618,35 +1678,44 @@
                     beforeSend: function() {
                         $('.error').remove();
                         $('.is-invalid').removeClass('is-invalid');
+                        $('#form-error-summary').addClass('d-none').empty();
                     },
                     success: function(response) {
                         Swal.close();
 
                         if (response.error == 1) {
                             $.each(response.errors, function(field, messages) {
-                                let inputField = $('[name="' + field + '"]');
-                                if (inputField.length > 0) {
-                                    inputField.addClass("is-invalid");
-
-                                    if (inputField.closest('.input-group').length > 0) {
-                                        inputField.closest('.input-group').after('<div class="text-danger error">' + messages[0] + '</div>');
-                                    } else if (inputField.hasClass('select2-hidden-accessible')) {
-                                        inputField.next('.select2-container').after('<div class="text-danger error">' + messages[0] + '</div>');
-                                    } else {
-                                        inputField.after('<div class="text-danger error">' + messages[0] + '</div>');
-                                    }
-                                }
+                                showFieldError(field, messages[0]);
                             });
 
-                            Swal.fire({
-                                icon: "warning",
-                                title: "Warning!",
-                                text: "Please check the form carefully!",
-                                toast: true,
-                                position: "center",
-                                showConfirmButton: false,
-                                timer: 3000
-                            });
+                            // pehle dikhne wale error par scroll
+                            const $firstErr = $('#form-error-summary:not(.d-none), .is-invalid, .error').filter(':visible').first();
+                            if ($firstErr.length) {
+                                $('html, body').animate({
+                                    scrollTop: Math.max($firstErr.offset().top - 140, 0)
+                                }, 300);
+                            }
+
+                            if (response.errors && response.errors.item && response.errors.item[0]) {
+                                Swal.fire({
+                                    icon: "error",
+                                    title: "Error!",
+                                    text: "Please enter the estimate items details!",
+                                    toast: true,
+                                    position: "center",
+                                    confirmButtonText: "OK"
+                                });
+                            } else {
+                                Swal.fire({
+                                    icon: "warning",
+                                    title: "Warning!",
+                                    text: "Please check the form carefully!",
+                                    toast: true,
+                                    position: "center",
+                                    showConfirmButton: false,
+                                    timer: 3000
+                                });
+                            }
 
                         } else if (response.error == 0) {
                             // Estimate saved successfully -> remove the autosaved draft
@@ -2168,6 +2237,7 @@
 
             $("#hidden_total_tax").val(totalTax.toFixed(2));
             $("#hidden_grand_total").val(grandTotal.toFixed(2));
+            $("#hidden_total_due").val(remainingBalance.toFixed(2));
             $("#hidden_round_off").val(roundOff);
         }
 
@@ -2511,7 +2581,7 @@
                     if (d.currency_code) $('#currency_code').val(d.currency_code).trigger('change');
                     if (d.template_id) $('#template_id').val(d.template_id).trigger('change');
 
-                    // dates (flatpickr) - selected by name because both date inputs share an id on this page
+                    // dates (flatpickr) - selected by name
                     ['issue_date', 'expiry_date'].forEach(function(name) {
                         const el = document.querySelector('[name="' + name + '"]');
                         if (el && d[name]) {

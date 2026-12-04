@@ -1648,6 +1648,13 @@
                 ]
             });
 
+            // Laravel error key ("item.2.name") -> input name ("item[2][name]")
+            function errorFieldSelector(field) {
+                const parts = field.split('.');
+                const bracketName = parts.shift() + parts.map(p => '[' + p + ']').join('');
+                return '[name="' + bracketName + '"], [name="' + field + '"]';
+            }
+
             $('.update-estimate').on('click', function(e) {
                 e.preventDefault();
 
@@ -1693,34 +1700,68 @@
                         Swal.close();
 
                         if (response.error == 1) {
-                            $.each(response.errors, function(field, messages) {
-                                let inputField = $('[name="' + field + '"]');
-                                if (inputField.length > 0) {
-                                    inputField.addClass("is-invalid");
+                            const unmatched = [];
 
-                                    if (inputField.closest('.input-group').length > 0) {
-                                        inputField.closest('.input-group').after('<div class="text-danger error">' + messages[0] + '</div>');
-                                    } else if (inputField.hasClass('select2-hidden-accessible')) {
-                                        inputField.next('.select2-container').after('<div class="text-danger error">' + messages[0] + '</div>');
-                                    } else {
-                                        inputField.after('<div class="text-danger error">' + messages[0] + '</div>');
-                                    }
+                            $.each(response.errors, function(field, messages) {
+                                const msg = messages[0];
+                                let inputField = $(errorFieldSelector(field)).first();
+
+                                // "item" (required / min:1): koi row hi nahi hai -> items container ke neeche dikhao
+                                if (!inputField.length && field === 'item') {
+                                    $('#form-container').after('<div class="text-danger error mt-2">' + msg + '</div>');
+                                    return;
+                                }
+
+                                // field mila hi nahi -> baad me popup me dikhayenge, gayab nahi hoga
+                                if (!inputField.length) {
+                                    unmatched.push(msg);
+                                    return;
+                                }
+
+                                inputField.addClass('is-invalid');
+
+                                // description collapsed ho to khol do
+                                inputField.closest('.ie-item-desc').addClass('is-open');
+
+                                const html = '<div class="text-danger error">' + msg + '</div>';
+
+                                if (inputField.closest('.input-group').length > 0) {
+                                    inputField.closest('.input-group').after(html);
+                                } else if (inputField.hasClass('select2-hidden-accessible')) {
+                                    inputField.next('.select2-container').after(html);
+                                } else if (inputField.next('.note-editor').length > 0) {
+                                    inputField.next('.note-editor').after(html); // summernote (description / notes / terms)
+                                } else {
+                                    inputField.after(html);
                                 }
                             });
 
-                            Swal.fire({
-                                icon: "warning",
-                                title: "Warning!",
-                                text: "Please check the form carefully!",
-                                toast: true,
-                                position: "center",
-                                showConfirmButton: false,
-                                timer: 3000
-                            });
+                            if (unmatched.length) {
+                                Swal.fire({
+                                    icon: 'warning',
+                                    title: 'Please check the form',
+                                    html: '<ul style="text-align:left;margin:0;padding-left:18px">' +
+                                        unmatched.map(m => '<li>' + m + '</li>').join('') + '</ul>'
+                                });
+                            } else {
+                                Swal.fire({
+                                    icon: "warning",
+                                    title: "Warning!",
+                                    text: "Please check the form carefully!",
+                                    toast: true,
+                                    position: "center",
+                                    showConfirmButton: false,
+                                    timer: 3000
+                                });
+                            }
 
-
-
-
+                            // pehle error par scroll
+                            const $firstErr = $('.error').first();
+                            if ($firstErr.length) {
+                                $('html, body').animate({
+                                    scrollTop: $firstErr.offset().top - 140
+                                }, 300);
+                            }
 
                         } else if (response.error == 0) {
                             $('#estimate-download').show();

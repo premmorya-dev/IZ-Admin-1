@@ -496,7 +496,14 @@ class BillController extends Controller
 
             $validator = Validator::make($request->all(), [
                 'vendor_id'       => 'required',
-                'bill_number'     => 'required|string|max:255',
+                'bill_number' => [
+                    'required',
+                    'string',
+                    'max:100',
+                    Rule::unique('bills', 'bill_number')
+                        ->where(fn($q) => $q->where('user_id', $userId))
+                        ->ignore($this->input('bill_code'), 'bill_code'),
+                ],
                 'currency_code'   => 'required',
                 'template_id'     => 'required',
                 'bill_date' => 'required|date',
@@ -703,10 +710,10 @@ class BillController extends Controller
 
             $validator = Validator::make($request->all(), [
                 'vendor_id'     => 'required',
-                'bill_number'   => [
+                'bill_number' => [
                     'required',
                     'string',
-                    'max:255',
+                    'max:100', // DB column VARCHAR(100)
                     // preview number do tabs mein same aa sakta hai, isliye duplicate rokte hain
                     Rule::unique('bills', 'bill_number')->where(fn($q) => $q->where('user_id', $userId)),
                 ],

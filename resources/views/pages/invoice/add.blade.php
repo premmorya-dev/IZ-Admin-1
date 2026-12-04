@@ -371,22 +371,8 @@
         .ie-page .ie-items { display: flex; flex-direction: column; gap: 12px; }
         .ie-page .ie-items { counter-reset: itm; }
 
-        /* empty state (no items added yet) */
-        .ie-page .ie-items:empty { display: grid; }
-        .ie-page .ie-items:empty::before {
-            content: "No items yet \2014  click \201CAdd Item\201D below to start";
-            display: grid;
-            place-items: center;
-            min-height: 84px;
-            padding: 16px;
-            border: 1.5px dashed #d6dcf5;
-            border-radius: 16px;
-            background: var(--soft);
-            font-size: 13px;
-            font-weight: 500;
-            color: var(--mut);
-            text-align: center;
-        }
+        
+      
 
         .ie-page .ie-item {
             position: relative;
@@ -775,6 +761,10 @@
 
 
         <div class="ie-page">
+
+            <!-- Fallback: un errors ke liye jinka field page par nahi hai -->
+            <div id="form-error-summary" class="alert alert-danger d-none mb-3"></div>
+
             <div class="ie-grid">
 
                 <!-- 1. Client & addresses -->
@@ -1713,12 +1703,20 @@
                     }
                 }
 
+                // toggle OFF -> bank ka purana error hata do
+                if (!on) {
+                    $sel.removeClass('is-invalid');
+                    $('#bankWrapper > .error').remove();
+                }
+
                 renderBankPreview();
             }
 
             $(document).on('change', '#useBankToggle', syncBank);
             $(document).on('change', '#bank_account_id', function() {
-                $(this).removeClass('is-invalid').next('.error').remove();
+                // error select ke just neeche #bankWrapper ka direct child hota hai
+                $(this).removeClass('is-invalid');
+                $('#bankWrapper > .error').remove();
                 renderBankPreview();
             });
 
@@ -1750,6 +1748,54 @@
     <script>
         // Keep CKEditor instances here
         const editors = {};
+
+        // ---- Validation errors: har error apne field ke neeche ----
+        // Laravel key "item.1.name"  ->  [name="item[1][name]"]
+        function fieldSelector(field) {
+            const p = field.split('.');
+            return '[name="' + p[0] + p.slice(1).map(function(k) {
+                return '[' + k + ']';
+            }).join('') + '"]';
+        }
+
+        function showFieldError(field, message) {
+            const html = '<div class="text-danger error small mt-1">' + message + '</div>';
+
+            // notes / terms alag tab mein hain -> error wala tab khol do
+            if (field === 'notes') $('.ie-tab[data-target="#notes-section"]').trigger('click');
+            if (field === 'terms') $('.ie-tab[data-target="#terms-section"]').trigger('click');
+
+            // visible field pehle; na mile to hidden field (jaise client_id) par pehle jaisa hi
+            const $all = $(fieldSelector(field));
+            let $f = $all.not('[type="hidden"]').first();
+            if (!$f.length) $f = $all.first();
+
+            if ($f.length) {
+                $f.addClass('is-invalid');
+
+                if ($f.hasClass('select2-hidden-accessible')) {
+                    $f.next('.select2-container').after(html);
+                } else if ($f.next('.note-editor').length) { // summernote (notes / terms / description)
+                    $f.next('.note-editor').after(html);
+                } else if ($f.closest('.input-group').length) {
+                    $f.closest('.input-group').after(html);
+                } else {
+                    $f.after(html);
+                }
+                return;
+            }
+
+            // ---- field page par hai hi nahi ----
+            if (field === 'bank_account_id') {
+                // bank account add hi nahi hai (list khali) -> "No bank account" box ke neeche
+                $('#bankWrapper').addClass('is-open').append(html);
+            } else if (field === 'item' || field.indexOf('item.') === 0) {
+                $('#form-container').after(html);
+            } else {
+                // koi error chhoot na jaye -> page ke top par
+                $('#form-error-summary').removeClass('d-none').append('<div>' + message + '</div>');
+            }
+        }
 
         document.addEventListener("DOMContentLoaded", function() {
 
@@ -1821,25 +1867,24 @@
                     beforeSend: function() {
                         $('.error').remove();
                         $('.is-invalid').removeClass('is-invalid');
+                        $('#form-error-summary').addClass('d-none').empty();
                     },
                     success: function(response) {
                         Swal.close();
 
                         if (response.error == 1) {
                             $.each(response.errors, function(field, messages) {
-                                let inputField = $('[name="' + field + '"]');
-                                if (inputField.length > 0) {
-                                    inputField.addClass("is-invalid");
-
-                                    if (inputField.closest('.input-group').length > 0) {
-                                        inputField.closest('.input-group').after('<div class="text-danger error">' + messages[0] + '</div>');
-                                    } else if (inputField.hasClass('select2-hidden-accessible')) {
-                                        inputField.next('.select2-container').after('<div class="text-danger error">' + messages[0] + '</div>');
-                                    } else {
-                                        inputField.after('<div class="text-danger error">' + messages[0] + '</div>');
-                                    }
-                                }
+                                showFieldError(field, messages[0]);
                             });
+
+                            // pehle dikhne wale error par scroll
+                            const $firstErr = $('#form-error-summary:not(.d-none), .is-invalid, .error').filter(':visible').first();
+                            if ($firstErr.length) {
+                                $('html, body').animate({
+                                    scrollTop: Math.max($firstErr.offset().top - 140, 0)
+                                }, 300);
+                            }
+
                             if (response.errors && response.errors.item && response.errors.item[0]) {
                                 Swal.fire({
                                     icon: "error",

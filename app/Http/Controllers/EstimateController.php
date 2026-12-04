@@ -2,27 +2,22 @@
 
 namespace App\Http\Controllers;
 
-use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\Validator;
 use App\Models\EstimateModel;
-use App\Models\SettingModel;
-use SimpleSoftwareIO\QrCode\Facades\QrCode;
 
-use Illuminate\Support\Facades\Storage;
 use Barryvdh\DomPDF\Facade\Pdf;
 use ZipArchive;
 
-use App\Services\EstimateService;
-use App\Services\InvoiceService;
-use Illuminate\Validation\Rule;
 use App\Services\Invoice\DocumentSequenceService;
 use App\Services\Estimate\EstimateService as EstimateModuleService;
 use App\Services\Estimate\EstimateShareService;
+
+use App\Http\Requests\Estimate\StoreEstimateRequest;
+use App\Http\Requests\Estimate\UpdateEstimateRequest;
 
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
@@ -245,13 +240,14 @@ class EstimateController extends Controller
     {
         do {
             $code = bin2hex(random_bytes(32));
-        } while (\App\Models\EstimateModel::where('estimate_code', $code)->exists());
+        } while (EstimateModel::where('estimate_code', $code)->exists());
 
         return $code;
     }
 
     /* ======================================================================
      | Bank details helpers
+     | (validation rules/messages ab StoreEstimateRequest / UpdateEstimateRequest me hain)
      * ==================================================================== */
 
     /**
@@ -263,30 +259,6 @@ class EstimateController extends Controller
             ->active()
             ->orderByDesc('is_default')
             ->get();
-    }
-
-    /**
-     * store/update dono ke liye bank validation rules.
-     */
-    private function bankRules(): array
-    {
-        return [
-            'show_bank_details' => 'nullable|in:Y,N',
-            'bank_account_id'   => [
-                'nullable',
-                'required_if:show_bank_details,Y',
-                Rule::exists('bank_accounts', 'bank_account_id')
-                    ->where('user_id', auth()->user()->user_id),
-            ],
-        ];
-    }
-
-    private function bankMessages(): array
-    {
-        return [
-            'bank_account_id.required_if' => 'Please select a bank account to show on the estimate.',
-            'bank_account_id.exists'      => 'Selected bank account is invalid.',
-        ];
     }
 
     /**
@@ -370,43 +342,10 @@ class EstimateController extends Controller
     }
 
 
-    public function update(Request $request)
+    public function update(UpdateEstimateRequest $request)
     {
-
-
         try {
-            $validator = Validator::make($request->all(), array_merge([
-                'client_id' => 'required',
-                'estimate_number' => [
-                    'required',
-                    'string',
-                    'max:255',
-                    Rule::unique('estimates', 'estimate_number')
-                        ->ignore($request->estimate_code, 'estimate_code'),
-                ],
-                'currency_code' => 'required',
-                'template_id' => 'required',
-                'issue_date' => 'required|date',
-                'expiry_date' => 'required|date',
-            ], $this->bankRules()), array_merge([
-                'client_id.required' => 'Please select a client for the estimate.',
-                'estimate_number.required' => 'estimate number is required.',
-                'estimate_number.max' => 'estimate number should not exceed 255 characters.',
-                'estimate_number.unique' => 'This estimate number already exists. Please use a different number.',
-                'currency_code.required' => 'Currency is required.',
-                'template_id.required' => 'Please select template for estimate.',
-                'issue_date.required' => 'estimate date is required.',
-                'issue_date.date' => 'estimate date must be a valid date.',
-                'expiry_date.required' => 'Due date is required.',
-                'expiry_date.date' => 'Due date must be a valid date.',
-            ], $this->bankMessages()));
-
-            if ($validator->fails()) {
-                return response()->json([
-                    'error'  => 1,
-                    'errors' => $validator->errors()
-                ], 200);
-            }
+            // Validation + item numeric cleaning UpdateEstimateRequest me ho chuki hai.
 
             // Bank payload pehle hi bana lo (decrypt error aaye to main update se pehle hi ruk jaye)
             $bankPayload = $this->bankPayload($request);
@@ -419,49 +358,36 @@ class EstimateController extends Controller
                 ->firstOrFail();
 
             $itemJson = $request->input('item');
-            $fieldsToClean = ['rate', 'discount', 'tax', 'amount'];
-
-            if (!empty($itemJson)) {
-                foreach ($itemJson as $index => $item) {
-                    foreach ($fieldsToClean as $field) {
-                        if (isset($item[$field])) {
-                            $itemJson[$index][$field] = preg_replace('/[^\d.]/', '', $item[$field]);
-                        }
-                    }
-                }
-            }
 
             if (is_string($itemJson)) {
                 $itemJson = json_decode($itemJson, true);
             }
 
-
-            // Update estimate fields (+ bank details snapshot)
+            // Update estimate fields (+ bank details snapshot alag step me)
             $estimate->update([
-                'client_id'        => $request->input('client_id'),
-                'estimate_number'   => $request->input('estimate_number'),
-                'issue_date'     => $request->input('issue_date'),
-                'expiry_date'         => $request->input('expiry_date'),
-                'sub_total'        => $request->input('hidden_sub_total'),
+                'client_id'       => $request->input('client_id'),
+                'estimate_number' => $request->input('estimate_number'),
+                'issue_date'      => $request->input('issue_date'),
+                'expiry_date'     => $request->input('expiry_date'),
+                'sub_total'       => $request->input('hidden_sub_total'),
 
-                'taxable_value'        => $request->input('hidden_total_taxable'),
-                'cgst_amount'        => $request->input('hidden_total_cgst'),
-                'sgst_amount'        => $request->input('hidden_total_sgst'),
-                'igst_amount'        => $request->input('hidden_total_igst'),
+                'taxable_value'   => $request->input('hidden_total_taxable'),
+                'cgst_amount'     => $request->input('hidden_total_cgst'),
+                'sgst_amount'     => $request->input('hidden_total_sgst'),
+                'igst_amount'     => $request->input('hidden_total_igst'),
 
+                'total_tax'       => $request->input('hidden_total_tax'),
+                'total_discount'  => $request->input('hidden_total_discount'),
+                'grand_total'     => $request->input('hidden_grand_total'),
+                'round_off'       => $request->input('hidden_round_off'),
 
-                'total_tax'        => $request->input('hidden_total_tax'),
-                'total_discount'   => $request->input('hidden_total_discount'),
-                'grand_total'      => $request->input('hidden_grand_total'),
-                'round_off'      => $request->input('hidden_round_off'),
-
-                'notes'            => $request->input('notes'),
-                'upi_id'            => $request->input('upi_id_payment_status') == 'on' ? $request->input('upi_id') : NULL,
-                'terms'            => $request->input('terms'),
-                'currency_code'    => $request->input('currency_code'),
-                'item_json'        => json_encode($itemJson),
-                'template_id'      => $request->input('template_id'),
-                'display_shipping_status'      => $request->input('display_shipping_status') == 'on' ? 'Y' : 'N',
+                'notes'           => $request->input('notes'),
+                'upi_id'          => $request->input('upi_id_payment_status') == 'on' ? $request->input('upi_id') : null,
+                'terms'           => $request->input('terms'),
+                'currency_code'   => $request->input('currency_code'),
+                'item_json'       => json_encode($itemJson),
+                'template_id'     => $request->input('template_id'),
+                'display_shipping_status' => $request->input('display_shipping_status') == 'on' ? 'Y' : 'N',
             ]);
 
             // Bank details: alag se update (main update ke saath merge nahi)
@@ -470,15 +396,15 @@ class EstimateController extends Controller
             // Optional: Send status update logic
             if ($request->has('send_status') && $request->input('send_status') == 'true') {
                 $last_notification_id = DB::table('estimate_notifications')->insertGetId([
-                    'user_id' => $userId,
-                    'estimate_id' => $estimate->estimate_id,
-                    'notification_type' => 'email',
-                    'template_id' => $request->input('template_id'),
-                    'is_read' => 'N',
-                    'processing_status' => 'pending',
+                    'user_id'             => $userId,
+                    'estimate_id'         => $estimate->estimate_id,
+                    'notification_type'   => 'email',
+                    'template_id'         => $request->input('template_id'),
+                    'is_read'             => 'N',
+                    'processing_status'   => 'pending',
                     'cron_start_datetime' => null,
-                    'cron_end_datetime' => null,
-                    'processing_log' => null,
+                    'cron_end_datetime'   => null,
+                    'processing_log'      => null,
                 ]);
 
                 if ($last_notification_id) {
@@ -487,22 +413,22 @@ class EstimateController extends Controller
                         ->update(['is_sent' => 'submitted']);
                 }
             }
+
             if ($request->has('estimate_accept') && $request->input('estimate_accept') == 'true') {
-                DB::table('estimates')->where('estimate_id', $estimate->estimate_id) // Use the estimate_id here
-                    ->update([
-                        'status' => 'accepted',
-                    ]);
+                DB::table('estimates')
+                    ->where('estimate_id', $estimate->estimate_id)
+                    ->update(['status' => 'accepted']);
             }
 
             return response()->json([
-                "error" => 0,
+                "error"   => 0,
                 "message" => "Estimate Updated Successfully!"
             ]);
         } catch (ValidationException $e) {
             Log::channel('admin')->error('Error while updating estimate: ' . $e->getMessage());
 
             return response()->json([
-                'error' => 1,
+                'error'  => 1,
                 'errors' => $e->errors()
             ], 200);
         }
@@ -511,108 +437,48 @@ class EstimateController extends Controller
 
 
 
-    public function store(Request $request)
+    public function store(StoreEstimateRequest $request)
     {
-
         try {
-            $validator = Validator::make($request->all(), array_merge([
-                'client_id' => 'required',
-                'estimate_number' => 'required|string|max:255|unique:estimates,estimate_number',
-                'currency_code' => 'required',
-                'template_id' => 'required',
-                'issue_date' => 'required|date',
-                'expiry_date' => 'required|date',
-            ], $this->bankRules()), array_merge([
-                'client_id.required' => 'Please select a client for the estimate.',
-                'estimate_number.required' => 'estimate number is required.',
-                'estimate_number.max' => 'estimate number should not exceed 255 characters.',
-                'estimate_number.unique' => 'This estimate number already exists. Please use a different number.',
-                'currency_code.required' => 'Currency is required.',
-                'template_id.required' => 'Please select template for estimate.',
-                'issue_date.required' => 'estimate date is required.',
-                'issue_date.date' => 'estimate date must be a valid date.',
-                'expiry_date.required' => 'Due date is required.',
-                'expiry_date.date' => 'Due date must be a valid date.',
-            ], $this->bankMessages()));
-
-            if ($validator->fails()) {
-                return response()->json([
-                    'error'  => 1,
-                    'errors' => $validator->errors()
-                ], 200);
-            }
+            // Validation + item numeric cleaning StoreEstimateRequest me ho chuki hai.
 
             // Bank payload pehle hi bana lo (decrypt error aaye to estimate create hone se pehle hi ruk jaye)
             $bankPayload = $this->bankPayload($request);
 
-            $data = $validator->validated();
-            // Retrieve data from the request
-            $userId = Auth::id();
-            $clientId = $request->input('client_id');
-            $estimateNumber = $request->input('estimate_number');
-            $issueDate = $request->input('issue_date');
-            $expiryDate = $request->input('expiry_date');
-            $status = 'draft';
-            $subTotal = $request->input('hidden_sub_total');
-            $totalTax = $request->input('hidden_total_tax');
-            $totalDiscount = $request->input('hidden_total_discount');
-            $grandTotal = $request->input('hidden_grand_total');
-            $notes = $request->input('notes');
-            $terms = $request->input('terms');
-            $currencyCode = $request->input('currency_code');
-            $notes = $request->input('notes');
-            $terms = $request->input('terms');
+            $userId      = Auth::id();
             $template_id = $request->input('template_id');
 
-            $itemJson = $request->input('item'); // Get the item_json field (can be a string or array)
-
-            // Fields where you want to remove currency symbols
-            $fieldsToClean = ['rate', 'discount', 'tax', 'amount'];
-
-            if (!empty($itemJson)) {
-                foreach ($itemJson as $index => $item) {
-                    foreach ($fieldsToClean as $field) {
-                        if (isset($item[$field])) {
-                            // Remove everything except numbers and decimal points
-                            $itemJson[$index][$field] = preg_replace('/[^\d.]/', '', $item[$field]);
-                        }
-                    }
-                }
-            }
-
-
+            $itemJson = $request->input('item');
 
             // If item_json is a string, decode it into an array (if not already an array)
             if (is_string($itemJson)) {
                 $itemJson = json_decode($itemJson, true);
             }
 
-
-
             $estimate = EstimateModel::create([
-                'user_id' => $userId,
-                'client_id' => $clientId,
-                'estimate_number' => $estimateNumber,
-                'issue_date' => $issueDate,
-                'expiry_date' => $expiryDate,
-                'status' => $status,
-                'taxable_value'        => $request->input('hidden_total_taxable'),
-                'cgst_amount'        => $request->input('hidden_total_cgst'),
-                'sgst_amount'        => $request->input('hidden_total_sgst'),
-                'igst_amount'        => $request->input('hidden_total_igst'),
-                'round_off'      => $request->input('hidden_round_off'),
-                'sub_total' => $subTotal,
-                'total_tax' => $totalTax,
-                'total_discount' => $totalDiscount,
-                'grand_total' => $grandTotal,
-                'notes' => $notes,
-                'terms' => $terms,
-                'currency_code' => $currencyCode,
-                'item_json' => json_encode($itemJson),
-                'estimate_code' => $this->generateUniqueestimateCode(),
-                'template_id' => $template_id,
-                'display_shipping_status'      => $request->input('display_shipping_status') == 'on' ? 'Y' : 'N',
-                'upi_id'            => $request->input('upi_id_payment_status') == 'on' ? $request->input('upi_id') : NULL,
+                'user_id'         => $userId,
+                'client_id'       => $request->input('client_id'),
+                'estimate_number' => $request->input('estimate_number'),
+                'issue_date'      => $request->input('issue_date'),
+                'expiry_date'     => $request->input('expiry_date'),
+                'status'          => 'draft',
+                'taxable_value'   => $request->input('hidden_total_taxable'),
+                'cgst_amount'     => $request->input('hidden_total_cgst'),
+                'sgst_amount'     => $request->input('hidden_total_sgst'),
+                'igst_amount'     => $request->input('hidden_total_igst'),
+                'round_off'       => $request->input('hidden_round_off'),
+                'sub_total'       => $request->input('hidden_sub_total'),
+                'total_tax'       => $request->input('hidden_total_tax'),
+                'total_discount'  => $request->input('hidden_total_discount'),
+                'grand_total'     => $request->input('hidden_grand_total'),
+                'notes'           => $request->input('notes'),
+                'terms'           => $request->input('terms'),
+                'currency_code'   => $request->input('currency_code'),
+                'item_json'       => json_encode($itemJson),
+                'estimate_code'   => $this->generateUniqueestimateCode(),
+                'template_id'     => $template_id,
+                'display_shipping_status' => $request->input('display_shipping_status') == 'on' ? 'Y' : 'N',
+                'upi_id'          => $request->input('upi_id_payment_status') == 'on' ? $request->input('upi_id') : null,
             ]);
 
             // Get the last inserted ID (estimate_id)
@@ -626,47 +492,33 @@ class EstimateController extends Controller
             if ($request->has('send_status') && $request->input('send_status') == 'true') {
 
                 $last_notification_id = DB::table('estimate_notifications')->insertGetId([
-                    'user_id' => $userId,
-                    'estimate_id' => $lastInsertedId,  // This should be the estimate ID
-                    'notification_type' => 'email',
-                    'template_id' => $template_id,
-                    'is_read' => 'N',
-                    'processing_status' => 'pending',
+                    'user_id'             => $userId,
+                    'estimate_id'         => $lastInsertedId,
+                    'notification_type'   => 'email',
+                    'template_id'         => $template_id,
+                    'is_read'             => 'N',
+                    'processing_status'   => 'pending',
                     'cron_start_datetime' => null,
-                    'cron_end_datetime' => null,
-                    'processing_log' => null,
+                    'cron_end_datetime'   => null,
+                    'processing_log'      => null,
                 ]);
 
-                // Check if the notification was inserted successfully and get the associated estimate_id from the estimate_notifications table
                 if ($last_notification_id) {
-                    // Get the estimate_id from the notification (because it should be linked)
-                    $estimateIdFromNotification = DB::table('estimate_notifications')
-                        ->where('notification_id', $last_notification_id)
-                        ->value('estimate_id'); // Get the estimate_id from the notification table
-
                     // Update the estimate's 'is_sent' status
-                    if ($estimateIdFromNotification) {
-                        DB::table('estimates')->where('estimate_id', $estimateIdFromNotification) // Use the estimate_id here
-                            ->update([
-                                'is_sent' => 'submitted',
-                            ]);
-                    }
+                    DB::table('estimates')
+                        ->where('estimate_id', $lastInsertedId)
+                        ->update(['is_sent' => 'submitted']);
                 }
             }
 
-
-            if (!empty($lastInsertedId) &&  $request->has('estimate_accept') && $request->input('estimate_accept') == 'true') {
-                DB::table('estimates')->where('estimate_id', $lastInsertedId) // Use the estimate_id here
-                    ->update([
-                        'status' => 'accepted',
-                    ]);
+            if (!empty($lastInsertedId) && $request->has('estimate_accept') && $request->input('estimate_accept') == 'true') {
+                DB::table('estimates')
+                    ->where('estimate_id', $lastInsertedId)
+                    ->update(['status' => 'accepted']);
             }
 
-
-
             return response()->json([
-                "error" => 0,
-                //'download_url' => route('estimate.download', ['estimate_code' => $data['estimate_code']]),
+                "error"   => 0,
                 "message" => "estimate Saved Successfully!"
             ]);
         } catch (ValidationException $e) {
@@ -674,11 +526,12 @@ class EstimateController extends Controller
             Log::channel('admin')->error('error while preparing estimate: ' . $e->getMessage());
 
             return response()->json([
-                'error' => 1,
+                'error'  => 1,
                 'errors' => $e->errors()
             ], 200);
         }
     }
+
     public function estimateAcceptance(Request $request, $estimate_code)
     {
 
@@ -807,6 +660,7 @@ class EstimateController extends Controller
 
         return true;
     }
+
     public function cleanHtml(string $html): string
     {
         $html = preg_replace([
@@ -942,7 +796,7 @@ class EstimateController extends Controller
 
     public function estimateDownloadSecureLink(Request $request, $share_token)
     {
-        $estimate = EstimateModel::where('share_token', $share_token,)
+        $estimate = EstimateModel::where('share_token', $share_token)
             ->where(function ($q) {
                 $q->whereNull('public_link_expires_at')
                     ->orWhere('public_link_expires_at', '>', now());
@@ -1009,29 +863,38 @@ class EstimateController extends Controller
 
     public function queueEmail(Request $request)
     {
-        $estimates_code = $request->input('estimates_code');
+        $estimates_code = (array) $request->input('estimates_code', []);
         $userId = auth()->id();
         $queued = 0;
         try {
             foreach ($estimates_code as $estimate_code) {
-                $estimate =  DB::table('estimates')->where('estimate_code', $estimate_code)->first();
+                // Sirf apna estimate (pehle kisi bhi user ka estimate queue ho sakta tha)
+                $estimate = DB::table('estimates')
+                    ->where('estimate_code', $estimate_code)
+                    ->where('user_id', $userId)
+                    ->first();
 
+                if (!$estimate) {
+                    continue;
+                }
 
                 DB::table('estimate_notifications')->insert([
-                    'user_id' => $userId,
-                    'estimate_id' => $estimate->estimate_id,
-                    'estimate_code' => $estimate_code,
-                    'notification_type' => 'email',
-                    'template_id' => 1,
-                    'is_read' => 'N',
-                    'processing_status' => 'pending',
+                    'user_id'             => $userId,
+                    'estimate_id'         => $estimate->estimate_id,
+                    'estimate_code'       => $estimate_code,
+                    'notification_type'   => 'email',
+                    'template_id'         => 1,
+                    'is_read'             => 'N',
+                    'processing_status'   => 'pending',
                     'cron_start_datetime' => null,
-                    'cron_end_datetime' => null,
-                    'processing_log' => null,
+                    'cron_end_datetime'   => null,
+                    'processing_log'      => null,
                 ]);
+
+                // Fix: pehle yahan poora array ($estimates_code) pass ho raha tha
                 DB::table('estimates')->where([
-                    'user_id' => $userId,
-                    'estimate_code' => $estimates_code,
+                    'user_id'       => $userId,
+                    'estimate_code' => $estimate_code,
                 ])->update([
                     'is_sent' => 'submitted',
                 ]);

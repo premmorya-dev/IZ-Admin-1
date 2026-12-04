@@ -22,11 +22,11 @@ class UpdateInvoiceRequest extends StoreInvoiceRequest
         $rules['invoice_number'] = [
             'required',
             'string',
-            'max:255',
+            'max:100', // DB column VARCHAR(100)
             Rule::unique('invoices', 'invoice_number')
+                ->where('user_id', auth()->id())
                 ->ignore($this->input('invoice_code'), 'invoice_code'),
         ];
-
         // Bank transfer details
         $rules['show_bank_details'] = ['nullable', Rule::in(['Y', 'N'])];
 

@@ -58,11 +58,12 @@ class StoreInvoiceRequest extends JsonRequest
                 'exists:clients,client_id',
             ],
 
-            'invoice_number' => [
+           'invoice_number' => [
                 'required',
                 'string',
-                'max:255',
-                'unique:invoices,invoice_number',
+                'max:100', // DB column VARCHAR(100) है
+                Rule::unique('invoices', 'invoice_number')
+                    ->where('user_id', auth()->id()),
             ],
 
             'currency_code' => [
