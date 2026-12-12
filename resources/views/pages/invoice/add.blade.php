@@ -1,5 +1,14 @@
 <x-default-layout>
 
+    <script>
+        // gtag shim: agar GA, GTM se load hota hai to gtag() global mein nahi hota.
+        // Ye usko banata hai (pehle se ho to kuch nahi badalta) -> events dataLayer mein jaate hain.
+        window.dataLayer = window.dataLayer || [];
+        window.gtag = window.gtag || function() {
+            window.dataLayer.push(arguments);
+        };
+    </script>
+
     @if( !empty($data['registration']) && $data['registration'] == 'success')
     <script>
         gtag('event', 'user_registered_create_invoice_page');
@@ -36,16 +45,93 @@
                 return Math.round((Date.now() - startedAt) / 1000);
             }
 
+            // ---- Direct GA4 sender (GTM ke bina) ----
+            // GTM tag/variables ki dikkat ke wajah se events seedha GA4 collect endpoint par bhejte hain.
+            // GA ke cookies (_ga, _ga_<ID>) se client id aur session id lete hain, isliye session wahi rehta hai.
+            const GA_ID = 'G-E0NH65K8GD';
+            // 'direct' = seedha GA4 ko bhejo | 'gtm' = sirf dataLayer mein push karo (GTM tag bhejega)
+            const SEND_VIA = 'gtm';
+
+            function getCookie(n) {
+                const m = document.cookie.match('(?:^|; )' + n + '=([^;]*)');
+                return m ? decodeURIComponent(m[1]) : '';
+            }
+
+            function gaIds() {
+                const ga = getCookie('_ga').split('.'); // GA1.1.<a>.<b>
+                const cid = ga.length >= 4 ? ga[2] + '.' + ga[3] : '';
+                const sc = getCookie('_ga_' + GA_ID.replace('G-', ''));
+                let sid = '',
+                    cnt = '1';
+                if (sc) {
+                    if (sc.indexOf('GS2') === 0) { // GS2.1.s<sid>$o<count>$...
+                        const m = sc.match(/s(\d+)\$o(\d+)/);
+                        if (m) {
+                            sid = m[1];
+                            cnt = m[2];
+                        }
+                    } else { // GS1.1.<sid>.<count>....
+                        const a = sc.split('.');
+                        sid = a[2] || '';
+                        cnt = a[3] || '1';
+                    }
+                }
+                return {
+                    cid: cid,
+                    sid: sid,
+                    cnt: cnt
+                };
+            }
+
+            function directSend(eventName, p) {
+                const i = gaIds();
+                if (!i.cid) return false; // cookie abhi bana nahi -> fallback
+                const e = encodeURIComponent;
+                const q = ['v=2', 'tid=' + GA_ID, 'cid=' + e(i.cid), 'en=' + e(eventName),
+                    'dl=' + e(location.href), 'dt=' + e(document.title), '_et=1'
+                ];
+                if (i.sid) q.push('sid=' + i.sid, 'sct=' + i.cnt, 'seg=1');
+                if (p.debug_mode) q.push('_dbg=1');
+                Object.keys(p).forEach(function(k) {
+                    const v = p[k];
+                    if (v === undefined || v === null || v === '' || k === 'debug_mode' || k === 'transport_type') return;
+                    if (k === 'currency') {
+                        q.push('cu=' + e(v));
+                    } else if (typeof v === 'number') {
+                        q.push('epn.' + k + '=' + v);
+                    } else {
+                        q.push('ep.' + k + '=' + e(String(v)));
+                    }
+                });
+                const url = 'https://www.google-analytics.com/g/collect?' + q.join('&');
+                if (navigator.sendBeacon) {
+                    navigator.sendBeacon(url);
+                } else {
+                    (new Image()).src = url;
+                }
+                return true;
+            }
+
             // common sender: har event par prefix + common params
             function send(name, params, beacon) {
-                if (typeof window.gtag !== 'function') return;
                 const p = Object.assign({
                     is_new_user: IS_NEW_USER,
                     page_name: 'add_invoice'
                 }, params || {});
                 if (beacon) p.transport_type = 'beacon';
+                // DebugView testing: Console mein  localStorage.izDebug='1'  chalao (band karne ke liye: localStorage.removeItem('izDebug'))
                 try {
-                    window.gtag('event', PREFIX + name, p);
+                    if (localStorage.getItem('izDebug') === '1') p.debug_mode = true;
+                } catch (e) {}
+                // GA, GTM se load hota hai -> custom event dataLayer mein push karte hain.
+                // GTM ka "GA4 Event" tag (trigger: Custom Event) ise Google tak bhejta hai.
+                try {
+                    if (SEND_VIA === 'gtm' || !directSend(PREFIX + name, p)) {
+                        window.dataLayer = window.dataLayer || [];
+                        window.dataLayer.push(Object.assign({
+                            event: PREFIX + name
+                        }, p));
+                    }
                 } catch (e) {}
             }
 
