@@ -6,6 +6,137 @@
     </script>
 
     @endif
+
+    <script>
+        // ======================================================================
+        // GA4 tracking — Add Invoice page (ADMIN domain)
+        // Sab events "admin_" prefix ke saath jaate hain (frontend events se alag)
+        //
+        //   admin_inv_funnel  -> main funnel (max 10 steps), param "step"
+        //       01_page_view, 02_guide_done, 03_client_start, 04_client_done,
+        //       05_item_added, 06_item_filled, 07_save_click,
+        //       08_validation_error, 09_invoice_created, 10_abandon
+        //
+        //   admin_inv_action  -> baaki saare chhote actions, param "action"
+        //
+        // GA4 Admin -> Custom definitions (event-scoped) mein register karo:
+        //   step, action, last_step, fields, method, guide, is_new_user,
+        //   send_status, secs_on_page
+        // ======================================================================
+        window.IzTrack = (function() {
+            const PREFIX = 'admin_';
+            const IS_NEW_USER = {{ (!empty($data['registration']) && $data['registration'] == 'success') ? 1 : 0 }};
+            const startedAt = Date.now();
+            const sentOnce = {};
+            let lastStep = '';
+            let finished = false; // invoice ban gaya / redirect ho raha hai -> abandon mat bhejo
+            let paused = false; // draft restore ke time events band
+
+            function secs() {
+                return Math.round((Date.now() - startedAt) / 1000);
+            }
+
+            // common sender: har event par prefix + common params
+            function send(name, params, beacon) {
+                if (typeof window.gtag !== 'function') return;
+                const p = Object.assign({
+                    is_new_user: IS_NEW_USER,
+                    page_name: 'add_invoice'
+                }, params || {});
+                if (beacon) p.transport_type = 'beacon';
+                try {
+                    window.gtag('event', PREFIX + name, p);
+                } catch (e) {}
+            }
+
+            // funnel step (default: ek page load par ek hi baar)
+            // opts: { repeat: true } har baar bhejo, { beacon: true }, { force: true } pause ignore
+            function funnel(step, params, opts) {
+                opts = opts || {};
+                if (paused && !opts.force) return;
+                if (!opts.repeat) {
+                    if (sentOnce['f:' + step]) return;
+                    sentOnce['f:' + step] = true;
+                }
+                if (step > lastStep && step !== '08_validation_error' && step !== '10_abandon') {
+                    lastStep = step;
+                }
+                send('inv_funnel', Object.assign({
+                    step: step,
+                    secs_on_page: secs()
+                }, params || {}), opts.beacon);
+            }
+
+            // secondary action  (opts: { once: true } sirf pehli baar)
+            function action(name, params, opts) {
+                opts = opts || {};
+                if (paused && !opts.force) return;
+                if (opts.once) {
+                    if (sentOnce['a:' + name]) return;
+                    sentOnce['a:' + name] = true;
+                }
+                send('inv_action', Object.assign({
+                    action: name
+                }, params || {}), opts.beacon);
+            }
+
+            // current form state dekh kar pending funnel steps bhejo (dedupe ki wajah se safe)
+            function check(source) {
+                if (paused) return;
+                const p = source ? {
+                    method: source
+                } : {};
+
+                const cid = document.getElementById('client_id');
+                if (cid && cid.value) {
+                    funnel('03_client_start', p);
+                    funnel('04_client_done', p);
+                }
+
+                const rows = document.querySelectorAll('#form-container [data-item-id]');
+                if (rows.length) funnel('05_item_added', p);
+
+                const filled = Array.prototype.some.call(rows, function(r) {
+                    const n = r.querySelector('.add-items');
+                    const q = r.querySelector('.quantity');
+                    const rt = r.querySelector('.rate');
+                    return n && n.value.trim() &&
+                        q && parseFloat(q.value) > 0 &&
+                        rt && parseFloat(rt.value) > 0;
+                });
+                if (filled) funnel('06_item_filled', p);
+            }
+
+            function abandon() {
+                if (finished || sentOnce['f:10_abandon'] || !lastStep) return;
+                funnel('10_abandon', {
+                    last_step: lastStep
+                }, {
+                    beacon: true,
+                    force: true
+                });
+            }
+
+            document.addEventListener('DOMContentLoaded', function() {
+                funnel('01_page_view');
+            });
+            window.addEventListener('pagehide', abandon);
+
+            return {
+                funnel: funnel,
+                action: action,
+                check: check,
+                abandon: abandon,
+                finish: function() {
+                    finished = true;
+                },
+                pause: function(v) {
+                    paused = !!v;
+                }
+            };
+        })();
+    </script>
+
     <link href="{{ asset('assets/css/is.css') }}" rel="stylesheet">
 
     <style>
@@ -371,9 +502,6 @@
         .ie-page .ie-items { display: flex; flex-direction: column; gap: 12px; }
         .ie-page .ie-items { counter-reset: itm; }
 
-        
-      
-
         .ie-page .ie-item {
             position: relative;
             z-index: 0;
@@ -718,8 +846,6 @@
         @media (prefers-reduced-motion: reduce) {
             .ie-page * { transition: none !important; }
         }
-
-        
     </style>
 
     <x-page-heading
@@ -1194,14 +1320,13 @@
                 });
             }
 
-
-
-
         });
 
 
         function startInvoiceOnboarding() {
-            introJs().setOptions({
+            let guideCompleted = false;
+
+            const tour = introJs().setOptions({
                 steps: [{
                         element: '#company-logo-section',
                         intro: 'This is your company logo, which appears on all invoices. You can update it anytime from: Menu → Business Settings → Business Info → Company Logo.'
@@ -1259,7 +1384,20 @@
                 showProgress: true,
                 exitOnOverlayClick: false,
                 highlightClass: 'intro-highlight'
-            }).onbeforechange(function(targetElement) {
+            });
+
+            // current step number (intro.js ke naye / purane dono version)
+            function guideStepNo() {
+                const i = (typeof tour.currentStep === 'function') ? tour.currentStep() : tour._currentStep;
+                return (typeof i === 'number') ? i + 1 : 0;
+            }
+
+            tour.onbeforechange(function(targetElement) {
+                // [GA] guide ka har step
+                IzTrack.action('guide_step', {
+                    guide_step: guideStepNo()
+                });
+
                 // Notes / Terms are tabs now: open the right tab before intro.js highlights it
                 if (targetElement && targetElement.id === 'terms-section') {
                     $('.ie-tab[data-target="#terms-section"]').trigger('click');
@@ -1267,8 +1405,28 @@
                     $('.ie-tab[data-target="#notes-section"]').trigger('click');
                 }
             }).oncomplete(function() {
+                guideCompleted = true;
+                // [GA] funnel 02 -> guide poora dekha
+                IzTrack.funnel('02_guide_done', {
+                    guide: 'complete'
+                });
                 updateOnboardingStatus();
-            }).start();
+            }).onexit(function() {
+                // [GA] funnel 02 -> guide beech mein skip kiya (complete par bhi onexit chalta hai, isliye check)
+                if (!guideCompleted) {
+                    IzTrack.funnel('02_guide_done', {
+                        guide: 'exit',
+                        guide_step: guideStepNo()
+                    });
+                }
+            });
+
+            // [GA] guide shuru hua
+            IzTrack.action('guide_start', {}, {
+                once: true
+            });
+
+            tour.start();
         }
 
         function updateOnboardingStatus() {
@@ -1356,13 +1514,7 @@
                                 ]
                             });
 
-
-
                         });
-
-
-
-
 
                     }
                 });
@@ -1380,6 +1532,9 @@
             let selectedVal = $(this).val();
 
             if (selectedVal === "new") {
+                // [GA] "Add New Discount" chuna
+                IzTrack.action('discount_new_click');
+
                 // Reset back to default (No Discount)
                 $(this).val("0");
                 // Open your modal
@@ -1417,6 +1572,9 @@
             let selectedVal = $(this).val();
 
             if (selectedVal === "new") {
+                // [GA] "Add New Tax" chuna
+                IzTrack.action('tax_new_click');
+
                 // Reset back to default (No Discount)
                 $(this).val("0");
                 // Open your modal
@@ -1452,6 +1610,12 @@
         $(document).on('click', '.new-client', function(e) {
             e.preventDefault();
             var client_id = 0;
+
+            // [GA] funnel 03 -> naya client banana shuru kiya
+            IzTrack.funnel('03_client_start', {
+                method: 'new'
+            });
+            IzTrack.action('client_modal_open');
 
             try {
 
@@ -1518,15 +1682,33 @@
 
 
         });
+
+        // [GA] Add Client modal band hua -> agar client set ho gaya to funnel 04 (new), warna modal chhod diya
+        $(document).on('hidden.bs.modal', '#client-modal', function() {
+            if ($('#client_id').val()) {
+                IzTrack.funnel('04_client_done', {
+                    method: 'new'
+                });
+            } else {
+                IzTrack.action('client_modal_closed_empty');
+            }
+        });
     </script>
 
     <script>
         $(document).ready(function() {
-            $('#is_recurring').on('change', function() {
+            $('#is_recurring').on('change', function(e) {
                 if (this.checked) {
                     $('#recurringOptions').slideDown();
                 } else {
                     $('#recurringOptions').slideUp();
+                }
+
+                // [GA] sirf user ke click par (programmatic trigger par nahi)
+                if (e.originalEvent) {
+                    IzTrack.action('recurring_toggle', {
+                        on: this.checked ? 1 : 0
+                    });
                 }
             });
 
@@ -1602,8 +1784,15 @@
             }
 
             // When the switch is toggled
-            $("#invoiceModeSwitch").change(function() {
+            $("#invoiceModeSwitch").change(function(e) {
                 updateInvoiceField();
+
+                // [GA] custom invoice number on/off (sirf user click)
+                if (e.originalEvent) {
+                    IzTrack.action('custom_number_toggle', {
+                        on: this.checked ? 1 : 0
+                    });
+                }
             });
 
             // On page load
@@ -1638,6 +1827,15 @@
 
             // Run on toggle change
             toggle.addEventListener('change', updateDropdownVisibility);
+
+            // [GA] UPI toggle (isTrusted = sirf asli user click)
+            toggle.addEventListener('change', function(e) {
+                if (e.isTrusted) {
+                    IzTrack.action('upi_toggle', {
+                        on: toggle.checked ? 1 : 0
+                    });
+                }
+            });
         });
     </script>
 
@@ -1655,7 +1853,17 @@
                 allowClear: true
             });
 
+            // [GA] user ne template badla
+            $('#template_id').on('select2:select', function() {
+                IzTrack.action('template_change');
+            });
 
+            // [GA] user ne currency badli
+            $('#currency_code').on('select2:select', function() {
+                IzTrack.action('currency_change', {
+                    currency: ($(this).val() || '').toString().toUpperCase()
+                });
+            });
         });
     </script>
 
@@ -1712,12 +1920,27 @@
                 renderBankPreview();
             }
 
-            $(document).on('change', '#useBankToggle', syncBank);
+            $(document).on('change', '#useBankToggle', function(e) {
+                syncBank();
+
+                // [GA] bank details toggle (sirf user click)
+                if (e.originalEvent) {
+                    IzTrack.action('bank_toggle', {
+                        on: this.checked ? 1 : 0,
+                        has_bank: $('#bank_account_id').length ? 1 : 0
+                    });
+                }
+            });
             $(document).on('change', '#bank_account_id', function() {
                 // error select ke just neeche #bankWrapper ka direct child hota hai
                 $(this).removeClass('is-invalid');
                 $('#bankWrapper > .error').remove();
                 renderBankPreview();
+            });
+
+            // [GA] "Add bank account" link (koi bank account nahi tha)
+            $(document).on('click', '.ie-bank-empty a', function() {
+                IzTrack.action('bank_add_click');
             });
 
             $(document).ready(syncBank);
@@ -1797,6 +2020,31 @@
             }
         }
 
+        // [GA] Laravel error keys -> chhoti unique list ("item.1.name" -> "item.name"), GA param limit 100 chars
+        function gaErrorFields(errors) {
+            const out = [];
+            Object.keys(errors || {}).forEach(function(k) {
+                const f = k.replace(/\.\d+(?=\.|$)/g, '');
+                if (out.indexOf(f) === -1) out.push(f);
+            });
+            return out.join(',').slice(0, 100);
+        }
+
+        // [GA] items ki ginti: inventory se vs manual
+        function gaItemCounts() {
+            const $rows = $('#form-container [data-item-id]');
+            const inventory = $rows.filter(function() {
+                return !!$(this).find('input[type="hidden"][name$="[item_id]"]').val();
+            }).length;
+            return {
+                items: $rows.length,
+                items_inventory: inventory,
+                items_manual: $rows.length - inventory
+            };
+        }
+
+        let gaSaveAttempts = 0;
+
         document.addEventListener("DOMContentLoaded", function() {
 
             $('.change-client').hide();
@@ -1840,6 +2088,16 @@
 
                 $('#send_status').val($(this).attr('send-status'))
 
+                // [GA] funnel 07 -> save click (har attempt)
+                gaSaveAttempts++;
+                IzTrack.funnel('07_save_click', Object.assign({
+                    send_status: $(this).attr('send-status') || '',
+                    has_client: $('#client_id').val() ? 1 : 0,
+                    attempt: gaSaveAttempts
+                }, gaItemCounts()), {
+                    repeat: true
+                });
+
                 let formData = new FormData(document.getElementById('invoice-generate'));
 
                 formData.append('notes', $('#id_invoice_notes').summernote('code'));
@@ -1873,6 +2131,14 @@
                         Swal.close();
 
                         if (response.error == 1) {
+                            // [GA] funnel 08 -> validation error (kaun se fields)
+                            IzTrack.funnel('08_validation_error', {
+                                fields: gaErrorFields(response.errors),
+                                attempt: gaSaveAttempts
+                            }, {
+                                repeat: true
+                            });
+
                             $.each(response.errors, function(field, messages) {
                                 showFieldError(field, messages[0]);
                             });
@@ -1910,6 +2176,17 @@
 
 
                         } else if (response.error == 0) {
+                            // [GA] funnel 09 -> invoice ban gaya (isi ko Google Ads conversion banao)
+                            IzTrack.finish();
+                            IzTrack.funnel('09_invoice_created', Object.assign({
+                                value: parseFloat($('#hidden_total_due').val()) || 0,
+                                currency: ($('#currency_code').val() || 'INR').toString().toUpperCase(),
+                                send_status: $('#send_status').val() || '',
+                                attempts: gaSaveAttempts
+                            }, gaItemCounts()), {
+                                beacon: true
+                            });
+
                             // Invoice saved successfully -> remove the autosaved draft
                             if (typeof clearInvoiceDraft === 'function') clearInvoiceDraft();
 
@@ -1932,6 +2209,9 @@
 
 
                         } else if (response.error == 2) {
+                            // [GA] stock nahi tha
+                            IzTrack.action('stock_error');
+
                             Swal.fire({
                                 icon: "error",
                                 title: "Stock Unavailable!",
@@ -1948,8 +2228,17 @@
                         Swal.close();
 
                         if (xhr.status === 403 && xhr.responseJSON?.redirect) {
+                            // [GA] plan limit -> redirect (abandon count mat karo)
+                            IzTrack.finish();
+                            IzTrack.action('limit_redirect', {}, {
+                                beacon: true
+                            });
                             window.location.href = xhr.responseJSON.redirect;
                         } else {
+                            // [GA] server / network error
+                            IzTrack.action('save_failed', {
+                                status: xhr.status || 0
+                            });
                             console.error("Error:", xhr.responseText);
                         }
                     }
@@ -1965,6 +2254,11 @@
                 let query = $(this).val();
 
                 if (query.length >= 2) {
+                    // [GA] funnel 03 -> existing client search shuru
+                    IzTrack.funnel('03_client_start', {
+                        method: 'search'
+                    });
+
                     $.ajax({
                         url: '{{ route("client.search") }}',
                         method: 'GET',
@@ -2025,6 +2319,11 @@
                                 $('#clientList').append(`</div>`);
                             } else {
                                 $('#clientList').hide();
+
+                                // [GA] search mein koi client nahi mila (naya user -> "New Client" dhoondh paaya?)
+                                IzTrack.action('client_no_result', {}, {
+                                    once: true
+                                });
                             }
                         }
 
@@ -2075,6 +2374,11 @@
                 $('.change-client').show();
                 $('.new-client').hide();
 
+                // [GA] funnel 04 -> existing client select hua
+                IzTrack.funnel('04_client_done', {
+                    method: 'existing'
+                });
+
             });
 
             // Change / Edit client
@@ -2087,7 +2391,8 @@
                 $('.change-client').hide();
                 $('.new-client').show();
 
-
+                // [GA] client badla
+                IzTrack.action('client_change');
             });
 
             $(document).click(function(e) {
@@ -2260,6 +2565,11 @@
                     ['para', ['ul', 'ol', 'paragraph']],
                     ['view', ['codeview']]
                 ]
+            });
+
+            // [GA] funnel 05 -> pehla item add (draft restore ke time paused rehta hai)
+            IzTrack.funnel('05_item_added', {
+                method: 'button'
             });
         }
 
@@ -2482,7 +2792,19 @@
             const itemBlock = button.closest('[data-item-id]');
             if (itemBlock) itemBlock.remove();
             calculateInvoice();
+
+            // [GA] item hataya
+            IzTrack.action('item_remove');
         }
+
+        // [GA] funnel 06 -> kisi item mein name + qty + rate teeno bhar gaye
+        let gaItemCheckTimer = null;
+        $(document).on('input change', '#form-container .add-items, #form-container .quantity, #form-container .rate', function() {
+            clearTimeout(gaItemCheckTimer);
+            gaItemCheckTimer = setTimeout(function() {
+                IzTrack.check();
+            }, 800);
+        });
     </script>
 
 
@@ -2578,6 +2900,10 @@
 
             // h) Recompute invoice totals:
             calculateInvoice();
+
+            // [GA] inventory se item chuna + funnel 06 check
+            IzTrack.action('item_from_inventory');
+            IzTrack.check();
         });
 
         // Click outside any suggestions list -> close them
@@ -2713,6 +3039,7 @@
 
             function restoreDraft(d) {
                 restoring = true;
+                IzTrack.pause(true); // [GA] restore ke time koi event nahi
                 try {
                     // client
                     if (d.client && d.client.id) {
@@ -2811,6 +3138,10 @@
                         restoring = false;
                         lastSaved = '';
                         saveDraftNow();
+
+                        // [GA] restore poora -> events chalu, draft ki state se funnel steps bhejo
+                        IzTrack.pause(false);
+                        IzTrack.check('draft');
                     }, 900);
                 }
             }
@@ -2858,8 +3189,14 @@
                             allowOutsideClick: false
                         }).then(function(res) {
                             if (res.isConfirmed) {
+                                // [GA] draft restore kiya
+                                IzTrack.action('draft_restored', {
+                                    items: (draft.items || []).length
+                                });
                                 restoreDraft(draft);
                             } else {
+                                // [GA] draft chhod kar fresh start
+                                IzTrack.action('draft_discarded');
                                 try {
                                     localStorage.removeItem(DRAFT_KEY);
                                 } catch (e) {}
