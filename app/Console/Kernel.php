@@ -31,6 +31,8 @@ class Kernel extends ConsoleKernel
      */
     protected function schedule(Schedule $schedule)
     {
+
+        $schedule->command('onboarding:send-daily')->hourly()->withoutOverlapping();
         $schedule->command('invoices:send-emails')
             ->everyMinute()
             ->timezone('Asia/Kolkata')

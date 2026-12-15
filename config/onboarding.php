@@ -289,7 +289,7 @@ return [
                         ['🧾', '100% GST compliant'],
                     ],
                     'cta_label'  => 'See Premium',
-                    'cta_path'   => 'billing/upgrade',
+                    'cta_path'   => 'plan/all-plans',
                 ],
             ],
             [
@@ -308,7 +308,7 @@ return [
                         'With Premium there are no monthly caps on invoices and no limit on clients. Bill as much as you need.',
                     ],
                     'cta_label'  => 'Upgrade to Premium',
-                    'cta_path'   => 'billing/upgrade',
+                    'cta_path'   => 'plan/all-plans',
                 ],
             ],
             [
@@ -322,7 +322,7 @@ return [
                         'One transparent price. Cancel anytime. No hidden fees.',
                     ],
                     'cta_label'  => 'Upgrade to Premium',
-                    'cta_path'   => 'billing/upgrade',
+                    'cta_path'   => 'plan/all-plans',
                 ],
             ],
             [
@@ -336,7 +336,7 @@ return [
                         'Premium brings inventory and payment tracking together with your invoices, so nothing slips through.',
                     ],
                     'cta_label'  => 'Unlock Premium',
-                    'cta_path'   => 'billing/upgrade',
+                    'cta_path'   => 'plan/all-plans',
                 ],
             ],
             [
@@ -364,7 +364,7 @@ return [
                         'You stay in control. One transparent price, no surprise charges, and you can cancel anytime.',
                     ],
                     'cta_label'  => 'Upgrade to Premium',
-                    'cta_path'   => 'billing/upgrade',
+                    'cta_path'   => 'plan/all-plans',
                 ],
             ],
             [

@@ -32,11 +32,11 @@ class SendLifecycleEmails extends Command
             }
         }
 
-        // if ($now->hour < (int) config('onboarding.send_hour')) {
-        //     $this->line("Before send hour ({$now->format('H:i')} {$tz}); nothing to queue yet.");
+        if ($now->hour < (int) config('onboarding.send_hour')) {
+            $this->line("Before send hour ({$now->format('H:i')} {$tz}); nothing to queue yet.");
 
-        //     return self::SUCCESS;
-        // }
+            return self::SUCCESS;
+        }
 
         $total  = (int) config('onboarding.total_days');
         $oldest = $now->copy()->startOfDay()->subDays($total - 1)
@@ -71,7 +71,7 @@ class SendLifecycleEmails extends Command
                         $queued++;
                     }
 
-                    break;
+                   
                 }
             }, 'user_id');
 
