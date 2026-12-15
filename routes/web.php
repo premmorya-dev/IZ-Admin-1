@@ -396,3 +396,5 @@ Route::get('/app-version', [VersionController::class, 'show'])
     ->name('app-version');
 require __DIR__ . '/auth.php';
 require __DIR__ . '/guest.php';
+
+require __DIR__ . '/lifecycle.php';

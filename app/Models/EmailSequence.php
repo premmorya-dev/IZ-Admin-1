@@ -2,38 +2,36 @@
 
 namespace App\Models;
 
-use App\Enums\EmailType;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class EmailSequence extends Model
 {
     public const STATUS_PENDING = 'pending';
+    public const STATUS_SENDING = 'sending';
     public const STATUS_SENT    = 'sent';
     public const STATUS_SKIPPED = 'skipped';
     public const STATUS_FAILED  = 'failed';
 
-    protected $fillable = [
-        'user_id',
-        'type',
-        'status',
-        'scheduled_at',
-        'sent_at',
-        'error',
-    ];
+    protected $table = 'email_sequences';
+
+    protected $guarded = [];
 
     protected $casts = [
         'scheduled_at' => 'datetime',
         'sent_at'      => 'datetime',
+        'opened_at'    => 'datetime',
+        'clicked_at'   => 'datetime',
+        'open_count'   => 'integer',
+        'click_count'  => 'integer',
     ];
 
-    public function user(): BelongsTo
+    /**
+     * Kept for backward compatibility: $type may be a string or a backed enum.
+     */
+    public function scopeOfType($query, $type)
     {
-        return $this->belongsTo(User::class);
-    }
+        $value = $type instanceof \BackedEnum ? $type->value : $type;
 
-    public function scopeOfType($query, EmailType $type)
-    {
-        return $query->where('type', $type->value);
+        return $query->where('type', $value);
     }
 }

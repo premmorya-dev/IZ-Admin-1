@@ -4,12 +4,14 @@ namespace App\Models;
 
 use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
-use Laravel\Sanctum\HasApiTokens;
-use Kyslik\ColumnSortable\Sortable;
-use Spatie\Permission\Traits\HasRoles;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Kyslik\ColumnSortable\Sortable;
+use Laravel\Sanctum\HasApiTokens;
+use Spatie\Permission\Traits\HasRoles;
 
 class User extends Authenticatable implements MustVerifyEmail
 {
@@ -99,5 +101,39 @@ class User extends Authenticatable implements MustVerifyEmail
     public function account()
     {
         return $this->belongsTo(Account::class, 'account_id', 'account_id');
+    }
+
+    /**
+     * User ke saare invoices.
+     * Used by LifecycleService: $user->invoices()->exists()
+     */
+    public function invoices(): HasMany
+    {
+        return $this->hasMany(InvoiceModel::class, 'user_id', 'user_id');
+    }
+
+    /**
+     * Kya user ke paas abhi ek active PAID plan hai?
+     * Used by LifecycleService::resolveStage()
+     *
+     * Rules:
+     *  - subscription ka payment_status = 'paid'
+     *  - aaj starts_at aur ends_at ke beech (dono inclusive)
+     *  - cancelled_at NULL ho
+     *  - plan paid ho (price > 0), taaki free/forever plan ko premium na maana jaye
+     */
+    public function hasPremiumPlan(): bool
+    {
+        $today = now()->toDateString();
+
+        return DB::table('subscriptions as s')
+            ->join('plans as p', 'p.plan_id', '=', 's.plan_id')
+            ->where('s.user_id', $this->user_id)
+            ->where('s.payment_status', 'paid')
+            ->whereNull('s.cancelled_at')
+            ->whereDate('s.starts_at', '<=', $today)
+            ->whereDate('s.ends_at', '>=', $today)
+            ->where('p.price', '>', 0)
+            ->exists();
     }
 }
