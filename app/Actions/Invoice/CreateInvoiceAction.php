@@ -33,10 +33,16 @@ class CreateInvoiceAction
             $invoiceData = InvoiceData::fromRequest($request, $userId);
             $normalizedItems = $invoiceData->items;
 
+            $isFirstInvoice = false;
+
             $invoice = DB::transaction(function () use ($invoiceData, $normalizedItems, $userId, $request) {
                 $invoice = $this->invoiceRepository->create(
                     $invoiceData->toCreateAttributes($this->codeService->generate())
                 );
+
+                $isFirstInvoice = DB::table('invoices')
+                    ->where('user_id', $userId)
+                    ->count() === 1;
 
                 if (!empty($invoiceData->convert_to_invoice)) {
                     DB::table('estimates')
@@ -70,9 +76,10 @@ class CreateInvoiceAction
                 'error' => 0,
                 'message' => 'Invoice Saved Successfully!',
                 'invoice_code' => $invoice->invoice_code,
+                'is_first_invoice' => $isFirstInvoice,
             ];
-       } catch (InsufficientStockException $e) {
- 
+        } catch (InsufficientStockException $e) {
+
             return [
                 'status' => 200,
                 'error' => 2,
@@ -81,11 +88,8 @@ class CreateInvoiceAction
                 ],
                 'message' => $e->getMessage(),
             ];
-        }
-        
-        
-        catch (Throwable $e) {
-      
+        } catch (Throwable $e) {
+
             logger()->error('Invoice create failed: ' . $e->getMessage(), [
                 'trace' => $e->getTraceAsString(),
             ]);

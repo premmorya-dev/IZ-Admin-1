@@ -50,7 +50,26 @@
 
     @if( !empty($data['registration']) && $data['registration'] == 'success')
     <script>
-        gtag('event', 'user_registered_create_invoice_page');
+        // [ADS] Sign-up event: fire only ONCE per user.
+        // A page refresh (or back button) on this "registration=success" page must not count a second sign-up in Google Ads.
+        (function() {
+            var k = 'iz_signup_fired_{{ auth()->id() }}';
+            var seen = false;
+            try {
+                seen = !!localStorage.getItem(k);
+            } catch (e) {}
+            try {
+                seen = seen || !!sessionStorage.getItem(k);
+            } catch (e) {}
+            if (seen) return;
+            try {
+                localStorage.setItem(k, String(Date.now()));
+            } catch (e) {}
+            try {
+                sessionStorage.setItem(k, '1');
+            } catch (e) {}
+            gtag('event', 'user_registered_create_invoice_page');
+        })();
     </script>
 
     @endif
@@ -60,16 +79,20 @@
         // GA4 tracking - Add Invoice page (ADMIN domain)
         // All events use the "admin_" prefix (to keep them apart from frontend events)
         //
-        //   admin_inv_funnel  -> main funnel (max 10 steps), param "step"
+        //   admin_inv_funnel  -> main funnel, param "step"
         //       01_page_view, 02_guide_done, 03_client_start, 04_client_done,
         //       05_item_added, 06_item_filled, 07_save_click,
-        //       08_validation_error, 09_invoice_created, 10_abandon
+        //       08_validation_error,
+        //       09_invoice_created  -> the user's FIRST invoice ONLY  (= Google Ads conversion)
+        //       09b_invoice_repeat  -> every later invoice (never a conversion)
+        //       10_abandon
         //
         //   admin_inv_action  -> all other small actions, param "action"
         //
         // Register these in GA4 Admin -> Custom definitions (event-scoped):
         //   step, action, last_step, fields, method, guide, is_new_user,
-        //   send_status, secs_on_page
+        //   send_status, secs_on_page, is_first_invoice, first_source,
+        //   invoice_value, invoice_currency
         // ======================================================================
         window.IzTrack = (function() {
             const PREFIX = 'admin_';
@@ -79,6 +102,12 @@
             let lastStep = '';
             let finished = false; // invoice created / redirecting -> do not send abandon
             let paused = false; // events are off while a draft is being restored
+
+            // [ADS] "first invoice" detection
+            const UID = '{{ auth()->id() }}';
+            // Optional: send $data['invoices_count'] (number of invoices this user had BEFORE this page) from the controller
+            const PAGE_INVOICE_COUNT = @json(isset($data['invoices_count']) ? (int) $data['invoices_count'] : null);
+            const FIRST_KEY = 'iz_first_invoice_sent_' + UID;
 
             function secs() {
                 return Math.round((Date.now() - startedAt) / 1000);
@@ -244,6 +273,63 @@
                 });
             }
 
+            // ------------------------------------------------------------------
+            // [ADS] Invoice saved. Decides "first invoice or not" and sends the right step.
+            //
+            //   First invoice  -> step 09_invoice_created  (the ONLY step used as Google Ads conversion)
+            //   Later invoices -> step 09b_invoice_repeat  (never a conversion)
+            //
+            // Who decides "first"? (best source first)
+            //   1) server:  response.is_first_invoice  (sent by invoice.store)  <- most reliable
+            //   2) page:    $data['invoices_count'] === 0  (sent by the controller when this page loaded)
+            //   3) browser only: nothing from the server -> first time this browser sends it
+            // On top of that, a per-user browser flag blocks a second "first" event
+            // (covers refresh, back button, double response, 2 tabs in the same browser).
+            // ------------------------------------------------------------------
+            function isTrue(v) {
+                return v === true || v === 1 || v === '1' || v === 'true';
+            }
+
+            function invoiceCreated(response, params) {
+                // never twice in one page load (double click, double response)
+                if (sentOnce['invoice_created']) return;
+                sentOnce['invoice_created'] = true;
+                finished = true;
+
+                let first = true;
+                let source = 'browser';
+
+                if (response && typeof response.is_first_invoice !== 'undefined' && response.is_first_invoice !== null) {
+                    first = isTrue(response.is_first_invoice);
+                    source = 'server';
+                } else if (PAGE_INVOICE_COUNT !== null) {
+                    first = PAGE_INVOICE_COUNT === 0;
+                    source = 'page';
+                }
+
+                // browser flag: this user already sent a "first invoice" event from this browser -> not first
+                try {
+                    if (first && localStorage.getItem(FIRST_KEY)) {
+                        first = false;
+                        source += '+flag';
+                    }
+                } catch (e) {}
+
+                funnel(first ? '09_invoice_created' : '09b_invoice_repeat', Object.assign({
+                    is_first_invoice: first ? 1 : 0,
+                    first_source: source
+                }, params || {}), {
+                    beacon: true,
+                    force: true
+                });
+
+                if (first) {
+                    try {
+                        localStorage.setItem(FIRST_KEY, String(Date.now()));
+                    } catch (e) {}
+                }
+            }
+
             document.addEventListener('DOMContentLoaded', function() {
                 funnel('01_page_view');
             });
@@ -254,6 +340,7 @@
                 action: action,
                 check: check,
                 abandon: abandon,
+                invoiceCreated: invoiceCreated,
                 finish: function() {
                     finished = true;
                 },
@@ -2107,7 +2194,6 @@
         });
     </script>
 
-
     <script>
         // Small helpers to escape text before putting it into HTML
         function escHtml(s) {
@@ -2367,6 +2453,11 @@
 
         let gaSaveAttempts = 0;
 
+        // [ADS] Save lock: one save at a time. A double click must never create two invoices
+        // (and must never send the conversion twice). After a successful save it stays locked (the page redirects).
+        let invoiceSaving = false;
+        let invoiceSavedOk = false;
+
         document.addEventListener("DOMContentLoaded", function() {
 
             $('.change-client').hide();
@@ -2400,6 +2491,9 @@
 
             $('.save-invoice').on('click', function(e) {
                 e.preventDefault();
+
+                // [ADS] already saving, or already saved -> ignore this click
+                if (invoiceSaving || invoiceSavedOk) return;
 
                 $('#send_status').val($(this).attr('send-status'))
 
@@ -2462,6 +2556,8 @@
                     }
                 });
 
+                invoiceSaving = true; // [ADS] lock until the server answers
+
                 $.ajax({
                     url: "{{ route('invoice.store') }}",
                     type: "POST",
@@ -2476,6 +2572,10 @@
                         $('.error').remove();
                         $('.is-invalid').removeClass('is-invalid');
                         $('#form-error-summary').addClass('d-none').empty();
+                    },
+                    complete: function() {
+                        // [ADS] unlock so the user can fix errors and save again; stays locked after a successful save
+                        if (!invoiceSavedOk) invoiceSaving = false;
                     },
                     success: function(response) {
                         Swal.close();
@@ -2525,16 +2625,19 @@
 
 
                         } else if (response.error == 0) {
-                            // [GA] funnel 09 -> invoice created (use this as the Google Ads conversion)
-                            IzTrack.finish();
-                            IzTrack.funnel('09_invoice_created', Object.assign({
-                                value: parseFloat($('#hidden_total_due').val()) || 0,
-                                currency: ($('#currency_code').val() || 'INR').toString().toUpperCase(),
+                            // [ADS] Invoice saved. Lock the page first, so nothing can send a second conversion.
+                            invoiceSavedOk = true;
+
+                            // [GA] First invoice of this user  -> step 09_invoice_created  (the ONLY Google Ads conversion)
+                            //      Any later invoice           -> step 09b_invoice_repeat   (never a conversion)
+                            // The invoice amount goes in invoice_value (NOT in "value"), so Google Ads does not
+                            // take a customer's invoice amount as your revenue.
+                            IzTrack.invoiceCreated(response, Object.assign({
+                                invoice_value: parseFloat($('#hidden_total_due').val()) || 0,
+                                invoice_currency: ($('#currency_code').val() || 'INR').toString().toUpperCase(),
                                 send_status: $('#send_status').val() || '',
                                 attempts: gaSaveAttempts
-                            }, gaItemCounts()), {
-                                beacon: true
-                            });
+                            }, gaItemCounts()));
 
                             // Invoice saved successfully -> remove the autosaved draft
                             if (typeof clearInvoiceDraft === 'function') clearInvoiceDraft();
@@ -2603,7 +2706,6 @@
             $(document).on('input change', '#invoice-generate :input', updateNextStep);
         });
     </script>
-
 
     <script>
         $(document).ready(function() {
