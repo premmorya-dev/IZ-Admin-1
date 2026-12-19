@@ -1,12 +1,51 @@
 <x-default-layout>
 
     <script>
-        // gtag shim: agar GA, GTM se load hota hai to gtag() global mein nahi hota.
-        // Ye usko banata hai (pehle se ho to kuch nahi badalta) -> events dataLayer mein jaate hain.
+        // gtag shim: if GA is loaded through GTM, gtag() is not a global function.
         window.dataLayer = window.dataLayer || [];
         window.gtag = window.gtag || function() {
             window.dataLayer.push(arguments);
         };
+        // One CSRF token + one helper to open every popup (client / edit client / tax / discount)
+        const IZ_CSRF = "{{ csrf_token() }}";
+
+        // o: { url, type, data, body (selector), modal (selector), onShown }
+        function loadPopup(o) {
+            $.ajax({
+                url: o.url,
+                type: o.type || 'GET',
+                data: o.data || {},
+                headers: {
+                    'X-CSRF-TOKEN': IZ_CSRF
+                }
+            }).done(function(html) {
+                $(o.body).html(html);
+                $(o.modal).off('shown.bs.modal.lp');
+                if (o.onShown) $(o.modal).one('shown.bs.modal.lp', o.onShown);
+                $(o.modal).modal('show');
+            }).fail(function() {
+                Swal.fire({
+                    icon: 'error',
+                    title: 'Could not open the form',
+                    text: 'Please check your internet and try again.',
+                    confirmButtonText: 'OK'
+                });
+            });
+        }
+
+        // Start Choices.js on selects inside a popup (only once per select)
+        function initChoicesIn(scope, ids) {
+            if (!window.Choices) return;
+            ids.forEach(function(id) {
+                const el = document.querySelector(scope + ' ' + id);
+                if (!el || el.closest('.choices')) return;
+                new Choices(el, {
+                    searchEnabled: true,
+                    itemSelectText: '',
+                    shouldSort: false
+                });
+            });
+        }
     </script>
 
     @if( !empty($data['registration']) && $data['registration'] == 'success')
@@ -18,17 +57,17 @@
 
     <script>
         // ======================================================================
-        // GA4 tracking — Add Invoice page (ADMIN domain)
-        // Sab events "admin_" prefix ke saath jaate hain (frontend events se alag)
+        // GA4 tracking - Add Invoice page (ADMIN domain)
+        // All events use the "admin_" prefix (to keep them apart from frontend events)
         //
         //   admin_inv_funnel  -> main funnel (max 10 steps), param "step"
         //       01_page_view, 02_guide_done, 03_client_start, 04_client_done,
         //       05_item_added, 06_item_filled, 07_save_click,
         //       08_validation_error, 09_invoice_created, 10_abandon
         //
-        //   admin_inv_action  -> baaki saare chhote actions, param "action"
+        //   admin_inv_action  -> all other small actions, param "action"
         //
-        // GA4 Admin -> Custom definitions (event-scoped) mein register karo:
+        // Register these in GA4 Admin -> Custom definitions (event-scoped):
         //   step, action, last_step, fields, method, guide, is_new_user,
         //   send_status, secs_on_page
         // ======================================================================
@@ -38,18 +77,16 @@
             const startedAt = Date.now();
             const sentOnce = {};
             let lastStep = '';
-            let finished = false; // invoice ban gaya / redirect ho raha hai -> abandon mat bhejo
-            let paused = false; // draft restore ke time events band
+            let finished = false; // invoice created / redirecting -> do not send abandon
+            let paused = false; // events are off while a draft is being restored
 
             function secs() {
                 return Math.round((Date.now() - startedAt) / 1000);
             }
 
-            // ---- Direct GA4 sender (GTM ke bina) ----
-            // GTM tag/variables ki dikkat ke wajah se events seedha GA4 collect endpoint par bhejte hain.
-            // GA ke cookies (_ga, _ga_<ID>) se client id aur session id lete hain, isliye session wahi rehta hai.
+            // ---- Direct GA4 sender (without GTM) ----
             const GA_ID = 'G-E0NH65K8GD';
-            // 'direct' = seedha GA4 ko bhejo | 'gtm' = sirf dataLayer mein push karo (GTM tag bhejega)
+            // 'direct' = send straight to GA4 | 'gtm' = only push to dataLayer (the GTM tag sends it)
             const SEND_VIA = 'gtm';
 
             function getCookie(n) {
@@ -85,7 +122,7 @@
 
             function directSend(eventName, p) {
                 const i = gaIds();
-                if (!i.cid) return false; // cookie abhi bana nahi -> fallback
+                if (!i.cid) return false; // cookie not created yet -> fallback
                 const e = encodeURIComponent;
                 const q = ['v=2', 'tid=' + GA_ID, 'cid=' + e(i.cid), 'en=' + e(eventName),
                     'dl=' + e(location.href), 'dt=' + e(document.title), '_et=1'
@@ -112,19 +149,17 @@
                 return true;
             }
 
-            // common sender: har event par prefix + common params
+            // common sender: adds the prefix and common params to every event
             function send(name, params, beacon) {
                 const p = Object.assign({
                     is_new_user: IS_NEW_USER,
                     page_name: 'add_invoice'
                 }, params || {});
                 if (beacon) p.transport_type = 'beacon';
-                // DebugView testing: Console mein  localStorage.izDebug='1'  chalao (band karne ke liye: localStorage.removeItem('izDebug'))
+                // DebugView testing: run  localStorage.izDebug='1'  in the console
                 try {
                     if (localStorage.getItem('izDebug') === '1') p.debug_mode = true;
                 } catch (e) {}
-                // GA, GTM se load hota hai -> custom event dataLayer mein push karte hain.
-                // GTM ka "GA4 Event" tag (trigger: Custom Event) ise Google tak bhejta hai.
                 try {
                     if (SEND_VIA === 'gtm' || !directSend(PREFIX + name, p)) {
                         window.dataLayer = window.dataLayer || [];
@@ -135,8 +170,7 @@
                 } catch (e) {}
             }
 
-            // funnel step (default: ek page load par ek hi baar)
-            // opts: { repeat: true } har baar bhejo, { beacon: true }, { force: true } pause ignore
+            // funnel step (default: only once per page load)
             function funnel(step, params, opts) {
                 opts = opts || {};
                 if (paused && !opts.force) return;
@@ -153,7 +187,7 @@
                 }, params || {}), opts.beacon);
             }
 
-            // secondary action  (opts: { once: true } sirf pehli baar)
+            // secondary action  (opts: { once: true } only the first time)
             function action(name, params, opts) {
                 opts = opts || {};
                 if (paused && !opts.force) return;
@@ -166,7 +200,7 @@
                 }, params || {}), opts.beacon);
             }
 
-            // current form state dekh kar pending funnel steps bhejo (dedupe ki wajah se safe)
+            // look at the current form state and send pending funnel steps (safe because of de-duplication)
             function check(source) {
                 if (paused) return;
                 const p = source ? {
@@ -180,7 +214,14 @@
                 }
 
                 const rows = document.querySelectorAll('#form-container [data-item-id]');
-                if (rows.length) funnel('05_item_added', p);
+
+                // step 05 only when the user has really typed something in an item row
+                const touched = Array.prototype.some.call(rows, function(r) {
+                    const n = r.querySelector('.add-items');
+                    const rt = r.querySelector('.rate');
+                    return (n && n.value.trim()) || (rt && rt.value);
+                });
+                if (touched) funnel('05_item_added', p);
 
                 const filled = Array.prototype.some.call(rows, function(r) {
                     const n = r.querySelector('.add-items');
@@ -227,9 +268,9 @@
 
     <style>
         /* ==========================================================================
-           Invoice add — premium SaaS look (scoped to .ie-page)
-           Same design language as the invoice edit page + invoice listing
+           Invoice add - premium SaaS look (scoped to .ie-page)
            Desktop: form (left) + sticky summary (right)  |  Mobile: single column
+           Order of cards: 1 Client, 2 Items, 3 Dates and options, Notes
            ========================================================================== */
         .ie-page {
             --i1: #4f46e5;
@@ -247,7 +288,7 @@
         .ie-page .ie-grid {
             display: grid;
             grid-template-columns: minmax(0, 1fr);
-            grid-template-areas: "bill" "opts" "items" "sum" "notes";
+            grid-template-areas: "bill" "items" "opts" "sum" "notes";
             gap: 16px;
             align-items: start;
         }
@@ -263,8 +304,8 @@
                 grid-template-columns: minmax(0, 1fr) 356px;
                 grid-template-areas:
                     "bill  sum"
-                    "opts  sum"
                     "items sum"
+                    "opts  sum"
                     "notes sum";
             }
 
@@ -273,6 +314,84 @@
                 top: 96px;
             }
         }
+
+        /* ---------- "what to do next" strip ---------- */
+        .ie-page .ie-next {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            margin-bottom: 14px;
+            padding: 11px 16px;
+            border: 1px solid #c7d2fe;
+            border-radius: 14px;
+            background: #eef2ff;
+            font-size: 13.5px;
+            font-weight: 600;
+            color: #3730a3;
+        }
+
+        .ie-page .ie-next i,
+        .ie-page .ie-next svg { flex: none; width: 18px; height: 18px; }
+        .ie-page .ie-next.is-done { border-color: #a7f3d0; background: #ecfdf5; color: #065f46; }
+
+        /* ---------- help boxes (client + items) ---------- */
+        .ie-page .ie-help {
+            display: flex;
+            align-items: center;
+            gap: 14px;
+            margin-bottom: 16px;
+            padding: 14px 16px;
+            border: 1px dashed #c7d2fe;
+            border-radius: 14px;
+            background: #f7f8ff;
+        }
+
+        .ie-page .ie-help-text { min-width: 0; flex: 1; }
+        .ie-page .ie-help-text b { display: block; font-size: 14px; font-weight: 700; color: var(--ink); }
+        .ie-page .ie-help-text span { display: block; margin-top: 2px; font-size: 12.5px; line-height: 1.45; color: var(--mut); }
+        .ie-page .ie-help .btn { flex: none; white-space: nowrap; font-weight: 600; }
+        .ie-page .ie-help.is-alert { border-style: solid; border-color: #fda4af; background: #fff1f2; }
+
+        /* gentle pulse on the "New Client" button so a new user sees it */
+        @keyframes iePulse {
+            0% { box-shadow: 0 0 0 0 rgba(79, 70, 229, .45); }
+            70% { box-shadow: 0 0 0 10px rgba(79, 70, 229, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(79, 70, 229, 0); }
+        }
+
+        .ie-page #client-help .new-client { animation: iePulse 2s ease-out 3; }
+
+        @media (max-width: 575.98px) {
+            .ie-page .ie-help { flex-direction: column; align-items: stretch; text-align: center; }
+        }
+
+        /* ---------- "no client / no item found" box inside the search list ---------- */
+        .ie-noclient {
+            padding: 16px;
+            text-align: center;
+            border: 1px solid #c7d2fe;
+            border-radius: 14px;
+            background: #fff;
+            box-shadow: 0 14px 32px -18px rgba(79, 70, 229, .35);
+        }
+
+        .ie-noclient-t { font-size: 13.5px; font-weight: 700; color: #0f172a; word-break: break-word; }
+        .ie-noclient-s { margin: 4px 0 12px; font-size: 12.5px; line-height: 1.45; color: #64748b; }
+
+        /* small hint under an item row: tells which field is still missing */
+        .ie-page .ie-rowhint {
+            display: none;
+            margin-top: 10px;
+            padding: 7px 12px;
+            border-radius: 10px;
+            background: #fffbeb;
+            border: 1px dashed #fcd34d;
+            font-size: 12.5px;
+            font-weight: 600;
+            color: #92400e;
+        }
+
+        .ie-page .ie-rowhint.is-visible { display: block; }
 
         /* ---------- card ---------- */
         .ie-page .ie-card {
@@ -322,7 +441,7 @@
             .ie-page .ie-card-body { padding: 14px; }
         }
 
-        /* ---------- form controls (also restyles the shared x-invoice components inside the page) ---------- */
+        /* ---------- form controls ---------- */
         .ie-page .form-label,
         .ie-page .ie-lbl {
             display: block;
@@ -403,7 +522,7 @@
         .ie-page .note-editor.note-frame.focused,
         .ie-page .note-editor.note-frame:focus-within { border-color: var(--i1); box-shadow: 0 0 0 4px rgba(99, 102, 241, .12); }
 
-        /* ---------- bank details (Schedule & Options card ke andar) ---------- */
+        /* ---------- bank details ---------- */
         .ie-page .ie-bank {
             margin-top: 16px;
             padding-top: 16px;
@@ -455,7 +574,6 @@
         .ie-page .ie-bank-body { display: none; margin-top: 12px; }
         .ie-page .ie-bank-body.is-open { display: block; }
 
-        /* selected bank preview */
         .ie-page .ie-bank-card {
             display: none;
             margin-top: 12px;
@@ -551,7 +669,6 @@
         .ie-page .ie-bank-note svg,
         .ie-page .ie-bank-note i { flex: none; width: 14px; height: 14px; margin-top: 1px; color: var(--faint); }
 
-        /* no bank account added yet */
         .ie-page .ie-bank-empty {
             display: flex;
             align-items: center;
@@ -583,6 +700,20 @@
             .ie-page .ie-bank-empty { flex-direction: column; align-items: stretch; text-align: center; }
             .ie-page .ie-bank-empty a { margin-left: 0; text-align: center; }
         }
+
+        /* ---------- state hint ---------- */
+        .ie-page .ie-state-hint {
+            margin: 4px 0 8px;
+            padding: 10px 12px;
+            border: 1px dashed #fcd34d;
+            border-radius: 12px;
+            background: #fffbeb;
+            font-size: 12px;
+            line-height: 1.5;
+            color: #92400e;
+        }
+
+        .ie-page .ie-state-hint a { font-weight: 600; color: #b45309; text-decoration: underline; }
 
         /* ---------- item cards ---------- */
         .ie-page .ie-items { display: flex; flex-direction: column; gap: 12px; }
@@ -739,7 +870,6 @@
         .ie-page .ie-suggest .list-group-item:last-child { border-bottom: 0; }
         .ie-page .ie-suggest .list-group-item:hover { background: #f5f6ff; color: var(--i1); }
 
-        /* add item button wrapper */
         .ie-page .ie-add { margin-top: 12px; }
 
         /* ---------- notes / terms tabs ---------- */
@@ -815,7 +945,7 @@
             text-align: right;
         }
 
-        /* ---------- item colours: discount = red, tax = blue, amount = green ---------- */
+        /* ---------- item colours ---------- */
         .ie-page .ie-item .amount {
             color: #047857;
             background: #ecfdf5;
@@ -867,11 +997,9 @@
             background: #f1f5f9;
         }
 
-        /* sub rows (CGST / SGST / IGST) */
         .ie-page .ie-sum-row.is-child { padding: 8px 0 8px 34px; }
         .ie-page .ie-sum-row.is-child .ie-sum-lbl b { font-size: 12.5px; font-weight: 600; }
 
-        /* colours */
         .ie-page .ie-sum-row.s-discount .ie-op { color: #e11d48; background: #fff1f2; }
         .ie-page .ie-sum-row.s-discount strong { color: #e11d48; }
 
@@ -886,13 +1014,11 @@
         .ie-page .ie-sum-row.s-grand .ie-sum-lbl b { font-weight: 700; color: var(--ink); }
         .ie-page .ie-sum-row.s-grand strong { font-size: 16px; font-weight: 700; color: #059669; }
 
-        /* round off: green when added, red when subtracted */
         .ie-page .ie-sum-row.s-round.is-plus .ie-op { color: #047857; background: #ecfdf5; }
         .ie-page .ie-sum-row.s-round.is-plus strong { color: #059669; }
         .ie-page .ie-sum-row.s-round.is-minus .ie-op { color: #e11d48; background: #fff1f2; }
         .ie-page .ie-sum-row.s-round.is-minus strong { color: #e11d48; }
 
-        /* amount in words */
         .ie-page .ie-sum-words {
             margin: 0 12px 12px;
             padding: 10px 14px;
@@ -925,12 +1051,58 @@
             background: #10b981;
         }
 
-        /* modals */
-        .modal.fade .modal-content { border: 0; border-radius: 18px; overflow: hidden; }
-        .modal-header.bg-primary { background: linear-gradient(135deg, #4f46e5, #7c3aed) !important; }
+        /* ==========================================================================
+           POPUPS (modals): same size rules for every popup, scrolls inside, mobile friendly
+           ========================================================================== */
+        .modal .modal-dialog { margin: 1rem auto; }
+
+        .modal .modal-content {
+            display: flex;
+            flex-direction: column;
+            max-height: calc(100vh - 2rem);
+            max-height: calc(100dvh - 2rem);
+            border: 0;
+            border-radius: 18px;
+            overflow: hidden;
+        }
+
+        .modal .modal-header { flex: none; }
+        .modal .modal-header.bg-primary { background: linear-gradient(135deg, #4f46e5, #7c3aed) !important; }
+
+        /* the body of each popup (client-modal-body, item-modal-body, ...) scrolls inside the popup */
+        .modal .modal-content > [class*="-modal-body"],
+        .modal .modal-content > .modal-body {
+            flex: 1 1 auto;
+            min-height: 0;
+            overflow-y: auto;
+            overflow-x: hidden;
+            -webkit-overflow-scrolling: touch;
+            overscroll-behavior: contain;
+        }
+
+        /* the popup forms bring their own save bar: make sure it sticks to the bottom of the popup, not the screen */
+        .modal [class*="sticky-actions"] {
+            position: sticky !important;
+            bottom: 0;
+            left: auto;
+            right: auto;
+            width: auto;
+            z-index: 5;
+        }
+
+        /* empty footers took space for nothing */
+        .modal .modal-footer:empty { display: none; }
+
+        @media (max-width: 575.98px) {
+            .modal .modal-dialog { margin: .5rem; max-width: none; }
+            .modal .modal-content { max-height: calc(100vh - 1rem); max-height: calc(100dvh - 1rem); border-radius: 16px; }
+            .modal .modal-header { padding: .75rem 1rem; }
+            .modal .modal-header .modal-title { font-size: 1.1rem; }
+            .modal .modal-content > [class*="-modal-body"] { padding-left: .75rem !important; padding-right: .75rem !important; }
+        }
 
         @media (prefers-reduced-motion: reduce) {
-            .ie-page * { transition: none !important; }
+            .ie-page * { transition: none !important; animation: none !important; }
         }
     </style>
 
@@ -943,10 +1115,16 @@
     ]" />
 
     @php
-    // Bank details (invoice par dikhane ke liye)
+    // Bank details (to show on the invoice)
     $bankAccounts = $data['bank_accounts'] ?? [];
     $oldBankId = old('bank_account_id', '');
     $showBank = old('show_bank_details', 'N') === 'Y';
+
+    // Number of clients this user already has (optional: send $data['clients_count'] from the controller)
+    $clientsCount = $data['clients_count'] ?? null;
+
+    // Route that returns the "Add Item" popup form.
+    $itemAddUrl = \Illuminate\Support\Facades\Route::has('item.add') ? route('item.add') : '';
     @endphp
 
     <form action="#" id="invoice-generate" method="POST">
@@ -974,7 +1152,13 @@
 
         <div class="ie-page">
 
-            <!-- Fallback: un errors ke liye jinka field page par nahi hai -->
+            <!-- Tells the user what to do next -->
+            <div id="next-step" class="ie-next" role="status" aria-live="polite">
+                <i data-lucide="info"></i>
+                <span id="next-step-text">Step 1: Choose a client, or add a new one.</span>
+            </div>
+
+            <!-- Fallback: for errors whose field is not on the page -->
             <div id="form-error-summary" class="alert alert-danger d-none mb-3"></div>
 
             <div class="ie-grid">
@@ -984,11 +1168,28 @@
                     <div class="ie-card-head">
                         <span class="ie-card-ic"><i data-lucide="users"></i></span>
                         <div class="ie-card-title">
-                            <h3>Client &amp; Addresses</h3>
-                            <p>Who you are billing and where it is from</p>
+                            <h3>Step 1: Who is this invoice for?</h3>
+                            <p>Choose a client you already saved, or add a new one</p>
                         </div>
                     </div>
                     <div class="ie-card-body">
+
+                        <!-- Help box: hides itself after a client is chosen -->
+                        <div id="client-help" class="ie-help">
+                            <div class="ie-help-text">
+                                @if($clientsCount === 0)
+                                <b>You have no clients yet. Add your first client.</b>
+                                <span>A client is the person or business you are sending this invoice to. You only need to add them once.</span>
+                                @else
+                                <b>Type a name to search your clients.</b>
+                                <span>Cannot find the client? Click "New Client" to add them. You only need to do this once.</span>
+                                @endif
+                            </div>
+                            <button type="button" class="btn btn-primary btn-sm new-client">
+                                {{ $clientsCount === 0 ? '+ Add your first client' : '+ New Client' }}
+                            </button>
+                        </div>
+
                         <div class="row">
                             <x-invoice.header :data="$data" />
 
@@ -998,13 +1199,13 @@
                     </div>
                 </section>
 
-                <!-- 2. Schedule & options -->
+                <!-- 3. Schedule & options -->
                 <section class="ie-card ie-area-opts">
                     <div class="ie-card-head">
                         <span class="ie-card-ic"><i data-lucide="calendar"></i></span>
                         <div class="ie-card-title">
-                            <h3>Schedule &amp; Options</h3>
-                            <p>Dates, payment options and recurring settings</p>
+                            <h3>Step 3: Dates and options</h3>
+                            <p>Optional. You can leave these as they are.</p>
                         </div>
                     </div>
                     <div class="ie-card-body">
@@ -1122,23 +1323,31 @@
                     </div>
                 </section>
 
-                <!-- 3. Items -->
+                <!-- 2. Items -->
                 <section class="ie-card ie-area-items">
                     <div class="ie-card-head">
                         <span class="ie-card-ic"><i data-lucide="package"></i></span>
                         <div class="ie-card-title">
-                            <h3>Items <span class="ie-req">*</span></h3>
-                            <p>Pick from inventory or type manually</p>
+                            <h3>Step 2: What are you charging for? <span class="ie-req">*</span></h3>
+                            <p>Type the item name, quantity and rate. Or search your saved items.</p>
                         </div>
                     </div>
                     <div class="ie-card-body">
+
+                        <!-- Help box: hides itself after one item has a name, quantity and rate -->
+                        <div id="item-help" class="ie-help">
+                            <div class="ie-help-text">
+                                <b>Add the product or service you are billing for.</b>
+                                <span>1) Type the item name (it can be anything, like "Website design"). 2) Enter the quantity. 3) Enter the rate, which is the price of one. Saved items fill the price for you.</span>
+                            </div>
+                        </div>
 
                         <div id="form-container" class="ie-items"></div>
 
                         <div class="ie-add">
                             <x-invoice.add-item-button
                                 id="add-item-btn"
-                                text="Add Item"
+                                text="Add Another Item"
                                 onclick="addItemRow()" />
                         </div>
 
@@ -1157,13 +1366,13 @@
                     </div>
                 </section>
 
-                <!-- 4. Notes & terms (tabs = less scrolling) -->
+                <!-- 4. Notes & terms -->
                 <section class="ie-card ie-area-notes">
                     <div class="ie-card-head">
                         <span class="ie-card-ic"><i data-lucide="file-text"></i></span>
                         <div class="ie-card-title">
-                            <h3>Notes &amp; Terms</h3>
-                            <p>Shown on the invoice</p>
+                            <h3>Notes and Terms</h3>
+                            <p>Optional. Shown on the invoice.</p>
                         </div>
                         <div class="ie-tabs" role="tablist">
                             <button type="button" class="ie-tab is-active" data-target="#notes-section" role="tab" aria-selected="true">Notes</button>
@@ -1243,6 +1452,8 @@
                                 <strong id="total-igst">$0.00</strong>
                             </div>
 
+                            <div id="state-hint" class="ie-state-hint d-none"></div>
+
                             <div class="ie-sum-row s-tax">
                                 <div class="ie-sum-lbl"><span class="ie-op">+</span>
                                     <div><b>Total Tax</b><small>CGST + SGST (or IGST)</small></div>
@@ -1284,12 +1495,12 @@
             </div>
         </div>
 
-        <!-- Invoice Mode Modal -->
+        <!-- Invoice Mode Modal (stays inside the form because its radio is submitted) -->
         <div class="modal fade" id="invoiceModeModal" tabindex="-1" aria-labelledby="invoiceModeModalLabel" aria-hidden="true">
-            <div class="modal-dialog">
+            <div class="modal-dialog modal-dialog-centered">
                 <div class="modal-content">
                     <div class="modal-header">
-                        <h5 class="modal-title">Select Invoice Mode</h5>
+                        <h5 class="modal-title" id="invoiceModeModalLabel">Select Invoice Mode</h5>
                         <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                     </div>
                     <div class="modal-body">
@@ -1309,85 +1520,113 @@
     </form>
 
 
+    <!-- Popups. They are moved to <body> by the script below, so they always open on top of everything. -->
+
     <!-- Add Client Model -->
-    <div class="modal fade" id="client-modal" tabindex="-1" aria-labelledby="clientModalLabel" aria-hidden="true">
-        <div class="modal-dialog  modal-lg">
+    <div class="modal fade js-body-modal" id="client-modal" tabindex="-1" aria-labelledby="clientModalLabel" aria-hidden="true" data-bs-backdrop="static">
+        <div class="modal-dialog modal-dialog-centered modal-lg">
             <div class="modal-content">
-                <div class="modal-header bg-primary text-white rounded-top-3">
+                <div class="modal-header bg-primary text-white">
                     <h4 class="modal-title" id="clientModalLabel">Add Client</h4>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
-                <div class="client-modal-body py-3 px-3">
-
-                </div>
-                <div class="modal-footer">
-
-                </div>
+                <div class="client-modal-body py-3 px-3"></div>
             </div>
         </div>
     </div>
 
     <!-- Edit Client Model -->
-    <div class="modal fade" id="editClient-modal" tabindex="-1" aria-labelledby="editClientModalLabel" aria-hidden="true">
-        <div class="modal-dialog  modal-lg">
+    <div class="modal fade js-body-modal" id="editClient-modal" tabindex="-1" aria-labelledby="editClientModalLabel" aria-hidden="true" data-bs-backdrop="static">
+        <div class="modal-dialog modal-dialog-centered modal-lg">
             <div class="modal-content">
-                <div class="modal-header bg-primary text-white rounded-top-3">
+                <div class="modal-header bg-primary text-white">
                     <h4 class="modal-title" id="editClientModalLabel">Edit Client</h4>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
-                <div class="editClient-modal-body py-3 px-3">
-
-                </div>
-                <div class="modal-footer">
-
-                </div>
+                <div class="editClient-modal-body py-3 px-3"></div>
             </div>
         </div>
     </div>
 
     <!-- Add Tax Model -->
-    <div class="modal fade" id="tax-modal" tabindex="-1" aria-labelledby="taxModalLabel" aria-hidden="true">
-        <div class="modal-dialog  modal-md">
+    <div class="modal fade js-body-modal" id="tax-modal" tabindex="-1" aria-labelledby="taxModalLabel" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered modal-md">
             <div class="modal-content">
-                <div class="modal-header bg-primary text-white rounded-top-3">
+                <div class="modal-header bg-primary text-white">
                     <h4 class="modal-title" id="taxModalLabel">Add Tax</h4>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
-                <div class="tax-modal-body py-3 px-3">
-
-                </div>
-                <div class="modal-footer">
-
-                </div>
+                <div class="tax-modal-body py-3 px-3"></div>
             </div>
         </div>
     </div>
 
-
-
-    <!-- Add Dicount Model -->
-    <div class="modal fade" id="discount-modal" tabindex="-1" aria-labelledby="discountModalLabel" aria-hidden="true">
-        <div class="modal-dialog  modal-md">
+    <!-- Add Discount Model -->
+    <div class="modal fade js-body-modal" id="discount-modal" tabindex="-1" aria-labelledby="discountModalLabel" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered modal-md">
             <div class="modal-content">
-                <div class="modal-header bg-primary text-white rounded-top-3">
+                <div class="modal-header bg-primary text-white">
                     <h4 class="modal-title" id="discountModalLabel">Add Discount</h4>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
-                <div class="discount-modal-body py-3 px-3">
-
-                </div>
-                <div class="modal-footer">
-
-                </div>
+                <div class="discount-modal-body py-3 px-3"></div>
             </div>
         </div>
     </div>
 
-
+    <!-- Add Item Model -->
+    <div class="modal fade js-body-modal" id="item-modal" tabindex="-1" aria-labelledby="itemModalLabel" aria-hidden="true" data-bs-backdrop="static">
+        <div class="modal-dialog modal-dialog-centered modal-lg">
+            <div class="modal-content">
+                <div class="modal-header bg-primary text-white">
+                    <h4 class="modal-title" id="itemModalLabel">Add Item</h4>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="item-modal-body py-3 px-3"></div>
+            </div>
+        </div>
+    </div>
 
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/animate.css/4.1.1/animate.min.css" />
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <link rel="stylesheet" href="https://unpkg.com/intro.js/minified/introjs.min.css" />
+
+    <!-- Bootstrap JS: loaded only if the layout has not loaded it already (loading it twice breaks popups) -->
+    <script>
+        if (!window.bootstrap) {
+            document.write('<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"><\/script>');
+        }
+    </script>
     <script src="https://unpkg.com/intro.js/minified/intro.min.js"></script>
+
+    <script>
+        // Move the popups to <body>: inside the page layout they can end up under the dark backdrop (cannot click)
+        document.addEventListener('DOMContentLoaded', function() {
+            document.querySelectorAll('.js-body-modal').forEach(function(m) {
+                document.body.appendChild(m);
+            });
+            if (window.lucide) lucide.createIcons();
+        });
+
+        // Clean popup contents when they close, so two forms never share the same field ids
+        $(document).on('hidden.bs.modal', '#editClient-modal', function() {
+            $('.editClient-modal-body').empty();
+        });
+        $(document).on('hidden.bs.modal', '#tax-modal', function() {
+            $('.tax-modal-body').empty();
+        });
+        $(document).on('hidden.bs.modal', '#discount-modal', function() {
+            $('.discount-modal-body').empty();
+        });
+        // Several popups can be stacked: keep the page scrollable after one closes
+        $(document).on('hidden.bs.modal', '.modal', function() {
+            if ($('.modal.show').length) $('body').addClass('modal-open');
+        });
+
+        // Enter key must never submit (and reload) the invoice form
+        $(document).on('submit', '#invoice-generate', function(e) {
+            e.preventDefault();
+        });
+    </script>
 
     <script>
         var onboarding_status = "{{ setting('invoice_onboarding') }}";
@@ -1396,9 +1635,9 @@
             if (onboarding_status == 'N') {
                 Swal.fire({
                     title: "Welcome to InvoiceZy!",
-                    text: "We will guide you step-by-step to create your first invoice. This will take less than 20 seconds.",
+                    text: "Let us show you how to create your first invoice. It takes less than a minute.",
                     icon: "info",
-                    confirmButtonText: "Start Guide",
+                    confirmButtonText: "Show Me How",
                     allowOutsideClick: false,
                     allowEscapeKey: false
                 }).then(() => {
@@ -1412,93 +1651,55 @@
         function startInvoiceOnboarding() {
             let guideCompleted = false;
 
+            // Short guide (5 steps). A long guide makes new users leave.
             const tour = introJs().setOptions({
                 steps: [{
-                        element: '#company-logo-section',
-                        intro: 'This is your company logo, which appears on all invoices. You can update it anytime from: Menu → Business Settings → Business Info → Company Logo.'
-                    },
-                    {
-                        element: '#new-client-btn',
-                        intro: 'Click here to add a new client. This helps you quickly create invoices for first-time customers.'
-                    },
-                    {
                         element: '#client',
-                        intro: 'Start by selecting an existing client. Simply type the name, email, or mobile number to search.You can see all customer from: Menu → Client.'
+                        intro: 'Step 1: Choose who this invoice is for. Type the client name, email or mobile number to search.'
+                    },
+                    {
+                        element: '#client-help .new-client',
+                        intro: 'No clients yet? Click here to add your first client. You only need to do this once.'
                     },
                     {
                         element: '#add-item-btn',
-                        intro: 'Add your first invoice item here — including product name, quantity, price, and taxes.'
+                        intro: 'Step 2: Add what you are charging for. Enter the item name, quantity and rate.'
                     },
                     {
-                        element: '.invoice_date',
-                        intro: 'Choose the invoice issue date. This is the date when the invoice becomes active.'
-                    },
-                    {
-                        element: '.due_date',
-                        intro: 'Select the payment due date. This helps your client know the last day to pay.'
-                    },
-                    {
-                        element: '#invoiceModeSwitch',
-                        intro: 'Switch to Custom Mode if you want to enter your own invoice number manually.'
-                    },
-                    {
-                        element: '#template-section',
-                        intro: 'Choose an invoice template. Pick the one that best matches your branding and business style.'
-                    },
-                    {
-                        element: '#useUpiToggle',
-                        intro: 'Enable this to show your UPI ID and QR Code on the invoice. Add or manage UPI IDs from the left menu’s UPI section.'
-                    },
-                    {
-                        element: '#bank-section',
-                        intro: 'Turn this on to print your bank account details on the invoice. Add or manage bank accounts from: Menu → Business Settings → Bank Accounts.'
-                    },
-                    {
-                        element: '#terms-section',
-                        intro: 'Here you can review or update the Terms & Conditions for this invoice. When client-specific terms are not provided, Invoicezy automatically applies your default business Terms & Conditions.'
-                    },
-                    {
-                        element: '#notes-section',
-                        intro: 'Here you can review or update the Notes for this invoice. When client-specific notes are not provided, Invoicezy automatically applies your default business Notes.'
+                        element: '#due_date',
+                        intro: 'Step 3 (optional): Choose the date by which your client should pay.'
                     },
                     {
                         element: '#action-btn',
-                        intro: 'Once everything is set, click here to save the invoice or send it directly to your client.'
+                        intro: 'When you are done, click here to save the invoice or send it to your client.'
                     }
                 ],
 
                 showProgress: true,
+                showBullets: false,
+                nextLabel: 'Next',
+                prevLabel: 'Back',
+                doneLabel: 'Got it',
                 exitOnOverlayClick: false,
                 highlightClass: 'intro-highlight'
             });
 
-            // current step number (intro.js ke naye / purane dono version)
             function guideStepNo() {
                 const i = (typeof tour.currentStep === 'function') ? tour.currentStep() : tour._currentStep;
                 return (typeof i === 'number') ? i + 1 : 0;
             }
 
             tour.onbeforechange(function(targetElement) {
-                // [GA] guide ka har step
                 IzTrack.action('guide_step', {
                     guide_step: guideStepNo()
                 });
-
-                // Notes / Terms are tabs now: open the right tab before intro.js highlights it
-                if (targetElement && targetElement.id === 'terms-section') {
-                    $('.ie-tab[data-target="#terms-section"]').trigger('click');
-                } else if (targetElement && targetElement.id === 'notes-section') {
-                    $('.ie-tab[data-target="#notes-section"]').trigger('click');
-                }
             }).oncomplete(function() {
                 guideCompleted = true;
-                // [GA] funnel 02 -> guide poora dekha
                 IzTrack.funnel('02_guide_done', {
                     guide: 'complete'
                 });
                 updateOnboardingStatus();
             }).onexit(function() {
-                // [GA] funnel 02 -> guide beech mein skip kiya (complete par bhi onexit chalta hai, isliye check)
                 if (!guideCompleted) {
                     IzTrack.funnel('02_guide_done', {
                         guide: 'exit',
@@ -1507,7 +1708,6 @@
                 }
             });
 
-            // [GA] guide shuru hua
             IzTrack.action('guide_start', {}, {
                 once: true
             });
@@ -1532,54 +1732,29 @@
 
 
     <script>
+        // ---- Edit client popup ----
         $(document).on('click', '.edit-client', function(e) {
             e.preventDefault();
             $('.client-modal-body').empty();
             $('.editClient-modal-body').empty();
 
-            var client_code = $(this).attr('client-code');
+            loadPopup({
+                url: "{{ route('client.edit') }}",
+                type: 'POST',
+                data: {
+                    client_code: $(this).attr('client-code')
+                },
+                body: '.editClient-modal-body',
+                modal: '#editClient-modal',
+                onShown: function() {
+                    initChoicesIn('#editClient-modal', ['#id_country_id', '#id_state_id', '#id_currency_code', '#id_shipping_state_id', '#id_shipping_country_id']);
 
-            try {
-
-                var editors = {}; // store editors globally so they are not reinitialized
-
-                $.ajax({
-                    url: "{{ route('client.edit') }}",
-                    data: {
-                        client_code: client_code
-                    },
-                    type: 'POST',
-                    headers: {
-                        'X-CSRF-TOKEN': '{{ csrf_token() }}'
-                    },
-                    beforeSend: function() {
-
-                    },
-                    success: function(response) {
-
-                        $('.editClient-modal-body').html(response);
-                        $('#editClient-modal').modal('show');
-
-                        $('#editClient-modal').on('shown.bs.modal', function() {
-                            // Initialize Choices.js (always safe to re-init)
-
-                            ['#id_country_id', '#id_state_id', '#id_currency_code', '#id_shipping_state_id', '#id_shipping_country_id'].forEach(function(selector) {
-                                const el = document.querySelector(selector);
-                                if (!el) return; // skip if element not found
-
-                                if (!el.choices) {
-                                    // Only initialize if not already done
-                                    el.choices = new Choices(el, {
-                                        searchEnabled: true,
-                                        itemSelectText: '',
-                                        shouldSort: false
-                                    });
-                                }
-                            });
-
-
-                            $('#id_notes').summernote({
-                                placeholder: 'Enter notes...',
+                    // notes / terms editors exist only if the edit form has them
+                    ['#id_notes', '#id_terms'].forEach(function(sel) {
+                        const $el = $('#editClient-modal ' + sel);
+                        if ($el.length && !$el.next('.note-editor').length) {
+                            $el.summernote({
+                                placeholder: sel === '#id_notes' ? 'Enter notes...' : 'Enter terms...',
                                 height: 120,
                                 toolbar: [
                                     ['style', ['bold', 'italic', 'underline']],
@@ -1588,188 +1763,80 @@
                                     ['view', ['codeview']]
                                 ]
                             });
-
-                            $('#id_terms').summernote({
-                                placeholder: 'Enter terms...',
-                                height: 120,
-                                toolbar: [
-                                    ['style', ['bold', 'italic', 'underline']],
-                                    ['para', ['ul', 'ol', 'paragraph']],
-                                    ['insert', ['link']],
-                                    ['view', ['codeview']]
-                                ]
-                            });
-
-                        });
-
-                    }
-                });
-
-            } catch (error) {
-                console.error('Error:', error);
-            }
-
-
+                        }
+                    });
+                }
+            });
         });
     </script>
 
     <script>
+        // ---- Discount / Tax dropdowns: "Add New" opens a popup ----
         $(document).on("change", ".discount-select", function() {
-            let selectedVal = $(this).val();
-
-            if (selectedVal === "new") {
-                // [GA] "Add New Discount" chuna
+            if ($(this).val() === "new") {
                 IzTrack.action('discount_new_click');
-
-                // Reset back to default (No Discount)
                 $(this).val("0");
-                // Open your modal
-                $('.editDiscount-modal-body').empty();
-                try {
-                    $.ajax({
-                        url: "{{ route('discount.add') }}",
-                        type: 'GET',
-                        headers: {
-                            'X-CSRF-TOKEN': '{{ csrf_token() }}'
-                        },
-                        beforeSend: function() {
-
-                        },
-                        success: function(response) {
-                            $('.discount-modal-body').html(response);
-                            $('#discount-modal').modal('show');
-
-                        }
-                    });
-
-                } catch (error) {
-                    console.error('Error:', error);
-                }
-
-
+                $('.discount-modal-body').empty();
+                loadPopup({
+                    url: "{{ route('discount.add') }}",
+                    type: 'GET',
+                    body: '.discount-modal-body',
+                    modal: '#discount-modal'
+                });
             } else {
-                // Call your calculation if needed
                 calculateInvoice();
             }
         });
-
 
         $(document).on("change", ".tax-select", function() {
-            let selectedVal = $(this).val();
-
-            if (selectedVal === "new") {
-                // [GA] "Add New Tax" chuna
+            if ($(this).val() === "new") {
                 IzTrack.action('tax_new_click');
-
-                // Reset back to default (No Discount)
                 $(this).val("0");
-                // Open your modal
-                $('.edittax-modal-body').empty();
-                try {
-                    $.ajax({
-                        url: "{{ route('tax.add') }}",
-                        type: 'GET',
-                        headers: {
-                            'X-CSRF-TOKEN': '{{ csrf_token() }}'
-                        },
-                        beforeSend: function() {
-
-                        },
-                        success: function(response) {
-                            $('.tax-modal-body').html(response);
-                            $('#tax-modal').modal('show');
-
-                        }
-                    });
-
-                } catch (error) {
-                    console.error('Error:', error);
-                }
-
-
+                $('.tax-modal-body').empty();
+                loadPopup({
+                    url: "{{ route('tax.add') }}",
+                    type: 'GET',
+                    body: '.tax-modal-body',
+                    modal: '#tax-modal'
+                });
             } else {
-                // Call your calculation if needed
                 calculateInvoice();
             }
         });
 
+        // ---- Add new client popup ----
         $(document).on('click', '.new-client', function(e) {
             e.preventDefault();
-            var client_id = 0;
 
-            // [GA] funnel 03 -> naya client banana shuru kiya
             IzTrack.funnel('03_client_start', {
                 method: 'new'
             });
             IzTrack.action('client_modal_open');
 
-            try {
+            // never keep an old edit form in the page (it has the same field ids)
+            $('.editClient-modal-body').empty();
 
-                $.ajax({
-                    url: "{{ route('client.add') }}",
-                    data: {
-                        client_id: client_id
-                    },
-                    type: 'POST',
-                    headers: {
-                        'X-CSRF-TOKEN': '{{ csrf_token() }}'
-                    },
-                    beforeSend: function() {
+            loadPopup({
+                url: "{{ route('client.add') }}",
+                type: 'POST',
+                data: {
+                    client_id: 0
+                },
+                body: '.client-modal-body',
+                modal: '#client-modal',
+                onShown: function() {
+                    initChoicesIn('#client-modal', ['#id_country_id', '#id_state_id', '#id_currency_code', '#id_shipping_country_id', '#id_shipping_state_id']);
 
-                    },
-                    success: function(response) {
-
-                        $('.client-modal-body').html(response);
-                        $('#client-modal').modal('show');
-
-                        $('#client-modal').on('shown.bs.modal', function() {
-                            // Initialize Choices.js (always safe to re-init)
-                            ['#id_country_id', '#id_state_id', '#id_currency_code'].forEach(function(selector) {
-                                new Choices(selector, {
-                                    searchEnabled: true,
-                                    itemSelectText: '',
-                                });
-                            });
-                        });
-
-
-                        // Initialize CKEditor (destroy old if exists)
-
-                        $('.client-modal-body #id_notes').summernote({
-                            placeholder: 'Enter notes...',
-                            height: 120,
-                            toolbar: [
-                                ['style', ['bold', 'italic', 'underline']],
-                                ['para', ['ul', 'ol', 'paragraph']],
-                                ['insert', ['link']],
-                                ['view', ['codeview']]
-                            ]
-                        });
-
-
-                        $('.client-modal-body #id_terms').summernote({
-                            placeholder: 'Enter terms...',
-                            height: 120,
-                            toolbar: [
-                                ['style', ['bold', 'italic', 'underline']],
-                                ['para', ['ul', 'ol', 'paragraph']],
-                                ['insert', ['link']],
-                                ['view', ['codeview']]
-                            ]
-                        });
-
-
+                    // If the user came from "Add as new client" in the search list, fill the name they typed
+                    if (window.prefillClientName) {
+                        $('#client-modal #id_client_name').val(window.prefillClientName).trigger('input');
+                        window.prefillClientName = '';
                     }
-                });
-
-            } catch (error) {
-                console.error('Error:', error);
-            }
-
-
+                }
+            });
         });
 
-        // [GA] Add Client modal band hua -> agar client set ho gaya to funnel 04 (new), warna modal chhod diya
+        // Add Client popup closed -> if a client is set, funnel 04 (new), otherwise the user left it empty
         $(document).on('hidden.bs.modal', '#client-modal', function() {
             if ($('#client_id').val()) {
                 IzTrack.funnel('04_client_done', {
@@ -1778,6 +1845,11 @@
             } else {
                 IzTrack.action('client_modal_closed_empty');
             }
+            $('.client-modal-body').empty();
+            if (typeof updateNextStep === 'function') updateNextStep();
+            setTimeout(function() {
+                if (typeof enrichNewClient === 'function') enrichNewClient();
+            }, 400);
         });
     </script>
 
@@ -1790,7 +1862,6 @@
                     $('#recurringOptions').slideUp();
                 }
 
-                // [GA] sirf user ke click par (programmatic trigger par nahi)
                 if (e.originalEvent) {
                     IzTrack.action('recurring_toggle', {
                         on: this.checked ? 1 : 0
@@ -1814,7 +1885,6 @@
                 }
             });
 
-            // Load initial state (edit mode)
             if ($('#is_recurring').is(':checked')) {
                 $('#recurringOptions').show();
                 $('#frequency').trigger('change');
@@ -1869,11 +1939,9 @@
                 $("#invoice_number").fadeOut(200).fadeIn(400);
             }
 
-            // When the switch is toggled
             $("#invoiceModeSwitch").change(function(e) {
                 updateInvoiceField();
 
-                // [GA] custom invoice number on/off (sirf user click)
                 if (e.originalEvent) {
                     IzTrack.action('custom_number_toggle', {
                         on: this.checked ? 1 : 0
@@ -1881,7 +1949,6 @@
                 }
             });
 
-            // On page load
             updateInvoiceField();
         });
     </script>
@@ -1894,6 +1961,7 @@
         document.addEventListener('DOMContentLoaded', function() {
             const toggle = document.getElementById('useUpiToggle');
             const dropdown = document.getElementById('upiDropdownWrapper');
+            if (!toggle || !dropdown) return;
 
             function updateDropdownVisibility() {
                 if (toggle.checked) {
@@ -1907,14 +1975,10 @@
 
             setTimeout(() => {
                 updateDropdownVisibility();
-            }, 500); // Delay by 300ms
-            // Run on DOM load
+            }, 500); // small delay
 
-
-            // Run on toggle change
             toggle.addEventListener('change', updateDropdownVisibility);
 
-            // [GA] UPI toggle (isTrusted = sirf asli user click)
             toggle.addEventListener('change', function(e) {
                 if (e.isTrusted) {
                     IzTrack.action('upi_toggle', {
@@ -1939,12 +2003,10 @@
                 allowClear: true
             });
 
-            // [GA] user ne template badla
             $('#template_id').on('select2:select', function() {
                 IzTrack.action('template_change');
             });
 
-            // [GA] user ne currency badli
             $('#currency_code').on('select2:select', function() {
                 IzTrack.action('currency_change', {
                     currency: ($(this).val() || '').toString().toUpperCase()
@@ -1987,17 +2049,16 @@
                 $('#bankWrapper').toggleClass('is-open', on);
 
                 if ($sel.length) {
-                    // disabled select submit nahi hota -> bank_account_id blank jayega
+                    // a disabled select is not submitted -> bank_account_id will be blank
                     $sel.prop('disabled', !on);
 
-                    // ON karte hi default account auto-select
+                    // when turned ON, select the default account automatically
                     if (on && !$sel.val()) {
                         const def = $sel.find('option[data-default="1"]').val();
                         if (def) $sel.val(def);
                     }
                 }
 
-                // toggle OFF -> bank ka purana error hata do
                 if (!on) {
                     $sel.removeClass('is-invalid');
                     $('#bankWrapper > .error').remove();
@@ -2009,7 +2070,6 @@
             $(document).on('change', '#useBankToggle', function(e) {
                 syncBank();
 
-                // [GA] bank details toggle (sirf user click)
                 if (e.originalEvent) {
                     IzTrack.action('bank_toggle', {
                         on: this.checked ? 1 : 0,
@@ -2018,13 +2078,11 @@
                 }
             });
             $(document).on('change', '#bank_account_id', function() {
-                // error select ke just neeche #bankWrapper ka direct child hota hai
                 $(this).removeClass('is-invalid');
                 $('#bankWrapper > .error').remove();
                 renderBankPreview();
             });
 
-            // [GA] "Add bank account" link (koi bank account nahi tha)
             $(document).on('click', '.ie-bank-empty a', function() {
                 IzTrack.action('bank_add_click');
             });
@@ -2047,18 +2105,20 @@
             $(this).toggleClass('is-open');
             $(this).closest('.ie-item').find('.ie-item-desc').toggleClass('is-open');
         });
-
-        document.addEventListener('DOMContentLoaded', function() {
-            if (window.lucide) lucide.createIcons();
-        });
     </script>
 
 
     <script>
-        // Keep CKEditor instances here
-        const editors = {};
+        // Small helpers to escape text before putting it into HTML
+        function escHtml(s) {
+            return $('<div>').text(s === null || s === undefined ? '' : String(s)).html();
+        }
 
-        // ---- Validation errors: har error apne field ke neeche ----
+        function escAttr(s) {
+            return escHtml(s).replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+        }
+
+        // ---- Validation errors: each error is shown under its own field ----
         // Laravel key "item.1.name"  ->  [name="item[1][name]"]
         function fieldSelector(field) {
             const p = field.split('.');
@@ -2070,11 +2130,11 @@
         function showFieldError(field, message) {
             const html = '<div class="text-danger error small mt-1">' + message + '</div>';
 
-            // notes / terms alag tab mein hain -> error wala tab khol do
+            // notes / terms are in different tabs -> open the tab that has the error
             if (field === 'notes') $('.ie-tab[data-target="#notes-section"]').trigger('click');
             if (field === 'terms') $('.ie-tab[data-target="#terms-section"]').trigger('click');
 
-            // visible field pehle; na mile to hidden field (jaise client_id) par pehle jaisa hi
+            // visible field first; if there is none, use the hidden field (like client_id)
             const $all = $(fieldSelector(field));
             let $f = $all.not('[type="hidden"]').first();
             if (!$f.length) $f = $all.first();
@@ -2084,7 +2144,7 @@
 
                 if ($f.hasClass('select2-hidden-accessible')) {
                     $f.next('.select2-container').after(html);
-                } else if ($f.next('.note-editor').length) { // summernote (notes / terms / description)
+                } else if ($f.next('.note-editor').length) { // summernote
                     $f.next('.note-editor').after(html);
                 } else if ($f.closest('.input-group').length) {
                     $f.closest('.input-group').after(html);
@@ -2094,19 +2154,18 @@
                 return;
             }
 
-            // ---- field page par hai hi nahi ----
+            // ---- the field is not on the page at all ----
             if (field === 'bank_account_id') {
-                // bank account add hi nahi hai (list khali) -> "No bank account" box ke neeche
                 $('#bankWrapper').addClass('is-open').append(html);
             } else if (field === 'item' || field.indexOf('item.') === 0) {
                 $('#form-container').after(html);
             } else {
-                // koi error chhoot na jaye -> page ke top par
+                // never lose an error -> show it at the top of the page
                 $('#form-error-summary').removeClass('d-none').append('<div>' + message + '</div>');
             }
         }
 
-        // [GA] Laravel error keys -> chhoti unique list ("item.1.name" -> "item.name"), GA param limit 100 chars
+        // [GA] Laravel error keys -> short unique list ("item.1.name" -> "item.name")
         function gaErrorFields(errors) {
             const out = [];
             Object.keys(errors || {}).forEach(function(k) {
@@ -2116,7 +2175,7 @@
             return out.join(',').slice(0, 100);
         }
 
-        // [GA] items ki ginti: inventory se vs manual
+        // [GA] count items: from inventory vs typed manually
         function gaItemCounts() {
             const $rows = $('#form-container [data-item-id]');
             const inventory = $rows.filter(function() {
@@ -2129,12 +2188,192 @@
             };
         }
 
+        // ---- Show a chosen client on the page (used for search results AND for a client just created) ----
+        function applyClient(client) {
+            let addressHTML = '';
+
+            if (client.company_name) {
+                addressHTML += escHtml(client.company_name) + '<br>';
+            } else {
+                addressHTML += escHtml(client.client_name) + '<br>';
+            }
+            if (client.address_1) addressHTML += escHtml(client.address_1) + '<br>';
+            if (client.address_2) addressHTML += escHtml(client.address_2) + '<br>';
+            if (client.city) addressHTML += escHtml(client.city) + ' ';
+            if (client.state_name) addressHTML += escHtml(client.state_name) + ' ';
+            if (client.country_name) addressHTML += escHtml(client.country_name) + ' ';
+            if (client.zip) addressHTML += escHtml(client.zip);
+
+            $('#client').val(client.client_name);
+            $('#client_id').val(client.id);
+            $('#client_state_id').val(client.state_id === null || client.state_id === undefined ? '' : client.state_id);
+            window.currentClientCode = client.client_code || '';
+            $('#clientList').hide();
+
+            // Edit button (always added, so a client you just created can be edited too)
+            let edit_client = `<button type="button" client-code="${escAttr(client.client_code)}" title="Edit client" class="edit-client btn btn-primary btn-sm rounded-circle d-flex align-items-center justify-content-center 
+                   position-absolute shadow" style="width: 36px; height: 36px; bottom: 10px; right: 10px;">
+        <i class="bi bi-pencil-fill"></i>
+    </button>`;
+
+            $('#clientAddress').html(addressHTML + edit_client).show();
+
+            if (client.currency_code) $('#currency_code').val(client.currency_code).trigger('change');
+
+            $('#clientSearchBox').hide();
+            $('.change-client').show();
+            $('.new-client').hide();
+
+            if (typeof calculateInvoice === 'function') calculateInvoice();
+            updateNextStep();
+        }
+
+        // A client created in the "Add Client" popup: load its details once, so the Edit button works too.
+        const enrichTried = {};
+
+        function enrichNewClient() {
+            const id = $('#client_id').val();
+            if (!id || $('#clientAddress .edit-client').attr('client-code') || enrichTried[id]) return;
+
+            const q = ($('#client').val() || '').trim();
+            if (q.length < 2) return; // try again on the next check
+
+            enrichTried[id] = true;
+
+            $.ajax({
+                url: '{{ route("client.search") }}',
+                method: 'GET',
+                data: {
+                    query: q
+                },
+                success: function(list) {
+                    const c = (list || []).find(function(x) {
+                        return String(x.client_id) === String(id);
+                    });
+                    if (!c) return;
+                    applyClient(Object.assign({}, c, {
+                        id: c.client_id
+                    }));
+                }
+            });
+        }
+
+        // ---- State rule ----
+        // Same state  -> CGST + SGST.  Different state -> IGST.
+        // If the client has NO state, we treat it as the same state (CGST + SGST).
+        function isSameStateInvoice() {
+            const clientState = $('#client_state_id').val();
+            if (!clientState) return true;
+            return $('#user_state_id').val() == clientState;
+        }
+
+        function updateStateHint() {
+            const $h = $('#state-hint');
+            const show = !!$('#client_id').val() && !$('#client_state_id').val();
+
+            if (!show) {
+                $h.addClass('d-none').empty();
+                return;
+            }
+            if ($h.hasClass('d-none')) {
+                $h.removeClass('d-none').html(
+                    '<b>This client has no state.</b> Tax is shown as CGST + SGST (same state). ' +
+                    'If the client is in another state, ' +
+                    '<a href="javascript:void(0);" class="edit-client" client-code="' + escAttr(window.currentClientCode || $('#clientAddress .edit-client').attr('client-code') || '') + '">edit the client and choose the state</a>' +
+                    ' to charge IGST.'
+                );
+            }
+        }
+
+        // ---- "What to do next" strip + help boxes + item hints ----
+        function itemState() {
+            // returns: 'none' (no item typed), 'partial' (named but qty/rate missing), 'ready' (one item complete)
+            let named = false;
+            let ready = false;
+            $('#form-container [data-item-id]').each(function() {
+                const n = ($(this).find('.add-items').val() || '').trim();
+                const q = parseFloat($(this).find('.quantity').val());
+                const r = parseFloat($(this).find('.rate').val());
+                if (n) named = true;
+                if (n && q > 0 && r > 0) ready = true;
+            });
+            return ready ? 'ready' : (named ? 'partial' : 'none');
+        }
+
+        function hasFilledItem() {
+            return itemState() === 'ready';
+        }
+
+        // small yellow hint under an item row, telling which field is missing
+        function updateItemHints() {
+            $('#form-container [data-item-id]').each(function() {
+                const $r = $(this);
+                const n = ($r.find('.add-items').val() || '').trim();
+                const rateRaw = $r.find('.rate').val();
+                const q = parseFloat($r.find('.quantity').val());
+                const r = parseFloat(rateRaw);
+                let msg = '';
+
+                if (!n && rateRaw) msg = 'Type the item name.';
+                else if (n && !(r > 0)) msg = 'Now enter the rate (the price of one).';
+                else if (n && !(q > 0)) msg = 'Enter the quantity (at least 1).';
+
+                $r.find('.ie-rowhint').text(msg).toggleClass('is-visible', !!msg);
+            });
+        }
+
+        function updateNextStep() {
+            const hasClient = !!$('#client_id').val();
+            const items = itemState();
+            const $box = $('#next-step');
+            let msg;
+            let done = false;
+
+            if (!hasClient) {
+                msg = 'Step 1: Choose a client, or click "New Client" to add one.';
+            } else if (items === 'none') {
+                msg = 'Step 2: Type what you are charging for (the item name).';
+            } else if (items === 'partial') {
+                msg = 'Step 2: Now enter the quantity and the rate for your item.';
+            } else {
+                msg = 'All set. Click Save to create your invoice.';
+                done = true;
+            }
+
+            $('#next-step-text').text(msg);
+            $box.toggleClass('is-done', done);
+
+            // client help box is only needed until a client is chosen
+            $('#client-help').toggleClass('d-none', hasClient);
+            if (hasClient) $('#client-help').removeClass('is-alert');
+
+            // item help box is only needed until one item is complete
+            $('#item-help').toggleClass('d-none', items === 'ready');
+
+            updateItemHints();
+            enrichNewClient();
+            updateStateHint();
+        }
+
+        // Tell the user clearly that a client is needed
+        function showClientNeeded() {
+            $('#client-help').removeClass('d-none').addClass('is-alert');
+            $('#client-help .ie-help-text b').text('Please choose a client first.');
+            $('#client-help .ie-help-text span').text('Search for an existing client, or click the button to add a new one.');
+            $('html, body').animate({
+                scrollTop: Math.max($('#client-help').offset().top - 140, 0)
+            }, 300);
+        }
+
         let gaSaveAttempts = 0;
 
         document.addEventListener("DOMContentLoaded", function() {
 
             $('.change-client').hide();
             $('.new-client').show();
+
+            // Make the search box say clearly what to do
+            $('#client').attr('placeholder', 'Type a client name to search, or click New Client');
 
             $('#id_invoice_notes').summernote({
                 placeholder: 'Enter notes...',
@@ -2158,23 +2397,13 @@
                 ]
             });
 
-            $('.id_description').summernote({
-                placeholder: 'Enter Description...',
-                height: 90,
-                toolbar: [
-                    ['style', ['bold', 'italic', 'underline']],
-                    ['para', ['ul', 'ol', 'paragraph']],
-                    ['view', ['codeview']]
-                ]
-            });
-
 
             $('.save-invoice').on('click', function(e) {
                 e.preventDefault();
 
                 $('#send_status').val($(this).attr('send-status'))
 
-                // [GA] funnel 07 -> save click (har attempt)
+                // [GA] funnel 07 -> save click (every attempt)
                 gaSaveAttempts++;
                 IzTrack.funnel('07_save_click', Object.assign({
                     send_status: $(this).attr('send-status') || '',
@@ -2183,6 +2412,41 @@
                 }, gaItemCounts()), {
                     repeat: true
                 });
+
+                // ---- Quick checks before sending to the server (friendly messages, no waiting) ----
+                $('.error').remove();
+                $('.is-invalid').removeClass('is-invalid');
+                $('#form-error-summary').addClass('d-none').empty();
+
+                if (!$('#client_id').val()) {
+                    IzTrack.funnel('08_validation_error', {
+                        fields: 'client_id',
+                        attempt: gaSaveAttempts
+                    }, {
+                        repeat: true
+                    });
+                    showClientNeeded();
+                    return;
+                }
+
+                const hasItemName = $('#form-container [data-item-id] .add-items').filter(function() {
+                    return $(this).val().trim() !== '';
+                }).length > 0;
+
+                if (!hasItemName) {
+                    IzTrack.funnel('08_validation_error', {
+                        fields: 'item',
+                        attempt: gaSaveAttempts
+                    }, {
+                        repeat: true
+                    });
+                    showFieldError('item', 'Please add at least one item. Enter the item name, quantity and rate.');
+                    $('html, body').animate({
+                        scrollTop: Math.max($('#form-container').offset().top - 140, 0)
+                    }, 300);
+                    $('#form-container [data-item-id] .add-items').first().trigger('focus');
+                    return;
+                }
 
                 let formData = new FormData(document.getElementById('invoice-generate'));
 
@@ -2217,7 +2481,6 @@
                         Swal.close();
 
                         if (response.error == 1) {
-                            // [GA] funnel 08 -> validation error (kaun se fields)
                             IzTrack.funnel('08_validation_error', {
                                 fields: gaErrorFields(response.errors),
                                 attempt: gaSaveAttempts
@@ -2229,7 +2492,7 @@
                                 showFieldError(field, messages[0]);
                             });
 
-                            // pehle dikhne wale error par scroll
+                            // scroll to the first visible error
                             const $firstErr = $('#form-error-summary:not(.d-none), .is-invalid, .error').filter(':visible').first();
                             if ($firstErr.length) {
                                 $('html, body').animate({
@@ -2240,8 +2503,8 @@
                             if (response.errors && response.errors.item && response.errors.item[0]) {
                                 Swal.fire({
                                     icon: "error",
-                                    title: "Error!",
-                                    text: "Please enter the invoice items details!",
+                                    title: "Items are missing",
+                                    text: "Please enter the item name, quantity and rate.",
                                     toast: true,
                                     position: "center",
                                     confirmButtonText: "OK"
@@ -2250,8 +2513,8 @@
                             } else {
                                 Swal.fire({
                                     icon: "warning",
-                                    title: "Warning!",
-                                    text: "Please check the form carefully!",
+                                    title: "Please check the form",
+                                    text: "Fix the fields marked in red and try again.",
                                     toast: true,
                                     position: "center",
                                     showConfirmButton: false,
@@ -2262,7 +2525,7 @@
 
 
                         } else if (response.error == 0) {
-                            // [GA] funnel 09 -> invoice ban gaya (isi ko Google Ads conversion banao)
+                            // [GA] funnel 09 -> invoice created (use this as the Google Ads conversion)
                             IzTrack.finish();
                             IzTrack.funnel('09_invoice_created', Object.assign({
                                 value: parseFloat($('#hidden_total_due').val()) || 0,
@@ -2281,21 +2544,19 @@
 
                             Swal.fire({
                                 icon: "success",
-                                title: "Invoice Generated Successfully. You Can Download!",
+                                title: "Your invoice is ready!",
                                 text: response.message,
                                 toast: false,
                                 position: "center",
                                 showConfirmButton: false,
                                 timer: 2000
                             }).then(function() {
-                                // Redirect after the alert closes
                                 window.location.href = "{{ route('invoice.list') }}";
                             });
 
 
 
                         } else if (response.error == 2) {
-                            // [GA] stock nahi tha
                             IzTrack.action('stock_error');
 
                             Swal.fire({
@@ -2314,171 +2575,178 @@
                         Swal.close();
 
                         if (xhr.status === 403 && xhr.responseJSON?.redirect) {
-                            // [GA] plan limit -> redirect (abandon count mat karo)
                             IzTrack.finish();
                             IzTrack.action('limit_redirect', {}, {
                                 beacon: true
                             });
                             window.location.href = xhr.responseJSON.redirect;
                         } else {
-                            // [GA] server / network error
                             IzTrack.action('save_failed', {
                                 status: xhr.status || 0
                             });
                             console.error("Error:", xhr.responseText);
+
+                            Swal.fire({
+                                icon: "error",
+                                title: "Could not save the invoice",
+                                text: "Something went wrong. Please check your internet and try again.",
+                                confirmButtonText: "OK"
+                            });
                         }
                     }
                 });
             });
+
+            // first run + keep the strip up to date (also catches a client added from the popup)
+            updateNextStep();
+            setInterval(updateNextStep, 1500);
+            $(document).on('input change', '#invoice-generate :input', updateNextStep);
         });
     </script>
 
 
     <script>
         $(document).ready(function() {
-            $('#client').on('keyup', function() {
-                let query = $(this).val();
+            let clientSearchTimer = null;
+            let clientSearchSeq = 0;
 
-                if (query.length >= 2) {
-                    // [GA] funnel 03 -> existing client search shuru
-                    IzTrack.funnel('03_client_start', {
-                        method: 'search'
-                    });
+            // Search while the user types (small delay so we do not call the server on every key)
+            $('#client').on('input keyup', function() {
+                const query = $(this).val().trim();
 
-                    $.ajax({
-                        url: '{{ route("client.search") }}',
-                        method: 'GET',
-                        data: {
-                            query: query
-                        },
-                        success: function(data) {
-                            $('#clientList').html('');
-                            if (data.length > 0) {
-                                $('#clientList').show();
-                                $('#clientList').append(`<div class="p-2 rounded shadow-sm border" style="max-height:400px; overflow-y:auto; background-color:#f8f9fa;">`);
-                                data.forEach(function(client) {
-                                    $('#clientList').append(`
+                clearTimeout(clientSearchTimer);
+
+                if (query.length < 2) {
+                    $('#clientList').hide();
+                    return;
+                }
+
+                clientSearchTimer = setTimeout(function() {
+                    runClientSearch(query);
+                }, 250);
+            });
+
+            function runClientSearch(query) {
+                IzTrack.funnel('03_client_start', {
+                    method: 'search'
+                });
+
+                const seq = ++clientSearchSeq;
+
+                $.ajax({
+                    url: '{{ route("client.search") }}',
+                    method: 'GET',
+                    data: {
+                        query: query
+                    },
+                    success: function(data) {
+                        // ignore an old answer if the user has typed something newer
+                        if (seq !== clientSearchSeq) return;
+
+                        if (data.length > 0) {
+                            let html = '<div class="p-2 rounded shadow-sm border" style="max-height:400px; overflow-y:auto; background-color:#f8f9fa;">';
+
+                            data.forEach(function(client) {
+                                html += `
                 <a href="javascript:void(0);" class="list-group-item list-group-item-action mb-2 rounded shadow-sm p-3 select-client"
-                   data-id="${client.client_id}"
-                     data-client_code="${client.client_code}"
-                   data-company_name="${client.company_name ?? ''}"
-                   data-client_name="${client.client_name ?? ''}"
-                   data-address_1="${client.address_1 ?? ''}"
-                   data-address_2="${client.address_2 ?? ''}"
-                   data-city="${client.city ?? ''}"
-                   data-state_name="${client.state_name ?? ''}"
-                    data-state_id="${client.state_id ?? ''}"
-                   data-country_name="${client.country_name ?? ''}"
-                   data-currency_code="${client.currency_code ?? ''}"
-                   data-notes="${client.notes ?? ''}"
-                   data-terms="${client.terms ?? ''}"
-                   data-zip="${client.zip ?? ''}"
-                   data-email="${client.email ?? ''}"
-                   data-phone="${client.phone ?? ''}"
+                   data-id="${escAttr(client.client_id)}"
+                   data-client_code="${escAttr(client.client_code)}"
+                   data-company_name="${escAttr(client.company_name ?? '')}"
+                   data-client_name="${escAttr(client.client_name ?? '')}"
+                   data-address_1="${escAttr(client.address_1 ?? '')}"
+                   data-address_2="${escAttr(client.address_2 ?? '')}"
+                   data-city="${escAttr(client.city ?? '')}"
+                   data-state_name="${escAttr(client.state_name ?? '')}"
+                   data-state_id="${escAttr(client.state_id ?? '')}"
+                   data-country_name="${escAttr(client.country_name ?? '')}"
+                   data-currency_code="${escAttr(client.currency_code ?? '')}"
+                   data-notes="${escAttr(client.notes ?? '')}"
+                   data-terms="${escAttr(client.terms ?? '')}"
+                   data-zip="${escAttr(client.zip ?? '')}"
+                   data-email="${escAttr(client.email ?? '')}"
+                   data-phone="${escAttr(client.phone ?? '')}"
                    style="cursor:pointer; transition: all 0.2s ease-in-out;">
-                   
+
                    <div class="d-flex justify-content-between align-items-center">
                        <div>
                            <h6 class="mb-1 fw-bold text-primary">
-                                <i class="bi bi-person-circle me-1"></i> ${client.client_name ?? ''}
+                                <i class="bi bi-person-circle me-1"></i> ${escHtml(client.client_name ?? '')}
                             </h6>
 
                             <p class="mb-1 text-dark small fw-semibold">
                                 <i class="bi bi-buildings me-1"></i>
-                                ${client.company_name || 'N/A'}
+                                ${escHtml(client.company_name || 'N/A')}
                             </p>
                            <p class="mb-0 text-muted small">
-                               <i class="bi bi-geo-alt me-1"></i> ${client.address_1 ?? ''}, ${client.city ?? ''}
+                               <i class="bi bi-geo-alt me-1"></i> ${escHtml(client.address_1 ?? '')}, ${escHtml(client.city ?? '')}
                            </p>
                            <p class="mb-0 text-muted small">
-                               <i class="bi bi-envelope me-1"></i> ${client.email ?? 'N/A'}
+                               <i class="bi bi-envelope me-1"></i> ${escHtml(client.email ?? 'N/A')}
                            </p>
                            <p class="mb-0 text-muted small">
-                               <i class="bi bi-telephone me-1"></i> ${client.phone ?? 'N/A'}
+                               <i class="bi bi-telephone me-1"></i> ${escHtml(client.phone ?? 'N/A')}
                            </p>
                        </div>
-                       <span class="badge bg-success rounded-pill align-self-start">${client.currency_code ?? ''}</span>
+                       <span class="badge bg-success rounded-pill align-self-start">${escHtml(client.currency_code ?? '')}</span>
                    </div>
-                </a>
-            `);
-                                });
-                                $('#clientList').append(`</div>`);
-                            } else {
-                                $('#clientList').hide();
+                </a>`;
+                            });
 
-                                // [GA] search mein koi client nahi mila (naya user -> "New Client" dhoondh paaya?)
-                                IzTrack.action('client_no_result', {}, {
-                                    once: true
-                                });
-                            }
+                            html += '</div>';
+                            $('#clientList').html(html).show();
+                        } else {
+                            // No client found: show a clear next step (add this name as a new client)
+                            $('#clientList').html(`
+                <div class="ie-noclient">
+                    <div class="ie-noclient-t">No client found for "${escHtml(query)}"</div>
+                    <div class="ie-noclient-s">Add them as a new client. It takes less than a minute, and you only do it once.</div>
+                    <button type="button" class="btn btn-primary btn-sm new-client-from-search" data-name="${escAttr(query)}">
+                        + Add "${escHtml(query)}" as a new client
+                    </button>
+                </div>`).show();
+
+                            IzTrack.action('client_no_result', {}, {
+                                once: true
+                            });
                         }
+                    }
 
-                    });
-                } else {
-                    $('#clientList').hide();
-                }
+                });
+            }
+
+            // "Add as new client" button inside the search list
+            $(document).on('click', '.new-client-from-search', function() {
+                window.prefillClientName = $(this).data('name') || '';
+                IzTrack.action('client_add_from_search');
+                $('#clientList').hide();
+                $('#client-help .new-client, .new-client').first().trigger('click');
             });
 
             // Select client
-            $(document).on('click', '#clientList a', function(e) {
+            $(document).on('click', '#clientList a.select-client, #clientList a', function(e) {
                 e.preventDefault();
 
-                let client = $(this).data();
-                let addressHTML = '';
+                applyClient($(this).data());
 
-                if (client.company_name) {
-                    addressHTML += client.company_name + '<br>';
-                } else {
-                    addressHTML += client.client_name + '<br>';
-                }
-                if (client.address_1) addressHTML += client.address_1 + '<br>';
-                if (client.address_2) addressHTML += client.address_2 + '<br>';
-                if (client.city) addressHTML += client.city + ' ';
-                if (client.state_name) addressHTML += client.state_name + ' ';
-                if (client.country_name) addressHTML += client.country_name + ' ';
-                if (client.zip) addressHTML += client.zip;
-
-                $('#client').val(client.client_name);
-                $('#client_id').val(client.id);
-                $('#client_state_id').val(client.state_id);
-                $('#clientList').hide();
-
-                let edit_client = `<button client-code="${client.client_code}"  class="edit-client btn btn-primary btn-sm rounded-circle d-flex align-items-center justify-content-center 
-                   position-absolute shadow" style="width: 36px; height: 36px; bottom: 10px; right: 10px;" data-bs-toggle="modal" data-bs-target="#editClientAddressModal">
-        <i class="bi bi-pencil-fill"></i>
-    </button>`;
-
-                $('#clientAddress').html(addressHTML + edit_client).show();
-
-
-
-                $('#currency_code').val(client.currency_code).trigger('change');
-
-
-
-                $('#clientSearchBox').hide();
-                $('.change-client').show();
-                $('.new-client').hide();
-
-                // [GA] funnel 04 -> existing client select hua
                 IzTrack.funnel('04_client_done', {
                     method: 'existing'
                 });
-
             });
 
-            // Change / Edit client
+            // Change client
             $('.change-client').on('click', function(e) {
                 $('#client').val('');
                 $('#client_id').val('');
+                $('#client_state_id').val('');
                 $('#clientAddress').hide().html('');
                 $('#clientList').hide();
                 $('#clientSearchBox').show();
                 $('.change-client').hide();
                 $('.new-client').show();
 
-                // [GA] client badla
                 IzTrack.action('client_change');
+
+                updateNextStep();
             });
 
             $(document).click(function(e) {
@@ -2494,14 +2762,14 @@
     <script>
         flatpickr("#invoice_date", {
             enableTime: false,
-            dateFormat: "Y-m-d", // Format: 2025-04-17 14:00
+            dateFormat: "Y-m-d", // Format: 2025-04-17
             time_24hr: true,
             defaultDate: "today"
         });
 
         flatpickr("#due_date", {
             enableTime: false,
-            dateFormat: "Y-m-d", // Format: 2025-04-17 14:00
+            dateFormat: "Y-m-d", // Format: 2025-04-17
             time_24hr: true,
             defaultDate: "today"
         });
@@ -2510,8 +2778,6 @@
 
 
 
-    <!-- Bootstrap 5 JS Bundle -->
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
     <script>
         const discountOptions = `{!! collect($data['discounts'])->map(function($d) {
         return "<option value='" . $d->percent . "' discount-id='" . $d->discount_id . "'>" . e($d->name) . " (" . $d->percent . "%)</option>";
@@ -2553,7 +2819,9 @@
             calculateInvoice();
         });
 
-        function addItemRow() {
+        // silent = true when the page adds the first empty row by itself (no GA event)
+        function addItemRow(silent) {
+            silent = (silent === true);
             itemCount++;
             const formContainer = document.getElementById('form-container');
 
@@ -2577,31 +2845,31 @@
       <div class="ie-item-grid">
 
         <div class="f-name">
-          <label class="ie-lbl" for="item-${itemCount}">Item</label>
+          <label class="ie-lbl" for="item-${itemCount}">Item name</label>
           <input type="text"
                  name="item[${itemCount}][name]"
                  class="form-control form-control-sm add-items"
                  autocomplete="off"
                  id="item-${itemCount}"
                  item-id="${itemCount}"
-                 placeholder="Search product or type manually"
-                 title="Select from inventory to auto-fill details (price, tax, discount etc.) or type manually.">
+                 placeholder="Type item name, or search your saved items"
+                 title="Choose a saved item to fill in the price, tax and discount automatically, or type the item yourself.">
           <div id="item-list-${itemCount}" class="list-group ie-suggest"></div>
         </div>
 
         <div class="f-hsn">
           <label class="ie-lbl">HSN/SAC</label>
-          <input type="text" name="item[${itemCount}][hsn]" placeholder="HSN/SAC" oninput="calculateInvoice()" class="form-control form-control-sm hsn">
+          <input type="text" name="item[${itemCount}][hsn]" placeholder="Optional" oninput="calculateInvoice()" class="form-control form-control-sm hsn">
         </div>
 
         <div class="f-qty">
-          <label class="ie-lbl">Qty</label>
-          <input type="number" name="item[${itemCount}][quantity]" placeholder="Quantity" oninput="calculateInvoice()" class="form-control form-control-sm quantity">
+          <label class="ie-lbl">Quantity</label>
+          <input type="number" inputmode="decimal" min="0" step="any" name="item[${itemCount}][quantity]" value="1" placeholder="Quantity" oninput="calculateInvoice()" class="form-control form-control-sm quantity">
         </div>
 
         <div class="f-rate">
-          <label class="ie-lbl">Rate</label>
-          <input type="number" name="item[${itemCount}][rate]" placeholder="Rate" oninput="calculateInvoice()" class="form-control form-control-sm rate">
+          <label class="ie-lbl">Rate (price of one)</label>
+          <input type="number" inputmode="decimal" min="0" step="any" name="item[${itemCount}][rate]" placeholder="e.g. 1500" oninput="calculateInvoice()" class="form-control form-control-sm rate">
         </div>
 
         <div class="f-disc">
@@ -2631,6 +2899,8 @@
 
       </div>
 
+      <div class="ie-rowhint" role="status"></div>
+
       <div class="ie-item-desc">
         <textarea
           class="id_description form-control form-control-sm"
@@ -2641,7 +2911,7 @@
     `;
 
             formContainer.appendChild(itemRow);
-            lucide.createIcons();
+            if (window.lucide) lucide.createIcons();
 
             $(itemRow).find('.id_description').summernote({
                 placeholder: 'Enter Description...',
@@ -2653,11 +2923,22 @@
                 ]
             });
 
-            // [GA] funnel 05 -> pehla item add (draft restore ke time paused rehta hai)
-            IzTrack.funnel('05_item_added', {
-                method: 'button'
-            });
+            calculateInvoice();
+
+            // [GA] funnel 05 -> item added by the user (not for the automatic first row, and paused while a draft is restored)
+            if (!silent) {
+                IzTrack.funnel('05_item_added', {
+                    method: 'button'
+                });
+            }
         }
+
+        // Show the first item row right away, so the user sees where to type
+        document.addEventListener('DOMContentLoaded', function() {
+            if (!document.querySelector('#form-container [data-item-id]')) {
+                addItemRow(true);
+            }
+        });
 
 
         // ---- amount in words (Indian system for INR / ₹, international otherwise) ----
@@ -2742,6 +3023,11 @@
             let total_igstAmount = 0;
             let total_taxable = 0;
 
+            // CGST+SGST or IGST rows: decided once (also correct when there are no items)
+            const isSameState = isSameStateInvoice();
+            $('.same-state-class').toggleClass('d-none', !isSameState);
+            $('.diffrent-state-class').toggleClass('d-none', isSameState);
+
             const items = document.querySelectorAll('[data-item-id]');
             items.forEach((item) => {
                 const quantity = parseFloat(item.querySelector('.quantity').value || 0);
@@ -2753,29 +3039,17 @@
                 const discount = (discountPercent / 100) * base;
                 const taxable = base - discount;
 
-                let isSameState = $('#user_state_id').val() == $('#client_state_id').val();
-
                 let cgstPercent = 0;
                 let sgstPercent = 0;
                 let igstPercent = 0;
 
                 if (isSameState) {
-                    $('.same-state-class').removeClass('d-none');
-                    $('.diffrent-state-class').addClass('d-none');
-                    // CGST + SGST
                     cgstPercent = taxPercent / 2;
                     sgstPercent = taxPercent / 2;
-                    igstPercent = 0;
                 } else {
-                    $('.same-state-class').addClass('d-none');
-                    $('.diffrent-state-class').removeClass('d-none');
-                    // IGST only
-                    cgstPercent = 0;
-                    sgstPercent = 0;
                     igstPercent = taxPercent;
                 }
 
-                // Calculate GST amount
                 let cgstAmount = (taxable * cgstPercent) / 100;
                 let sgstAmount = (taxable * sgstPercent) / 100;
                 let igstAmount = (taxable * igstPercent) / 100;
@@ -2784,16 +3058,13 @@
                 const tax = (taxPercent / 100) * (base - discount);
                 const amount = base - discount + tax;
 
-                // Update discount and tax amount spans
                 const discountSpan = item.querySelector('.discount-amount');
                 const taxSpan = item.querySelector('.tax-amount');
                 if (discountSpan) discountSpan.innerText = `−${currencySymbol}${discount.toFixed(2)}`;
                 if (taxSpan) taxSpan.innerText = `+${currencySymbol}${tax.toFixed(2)}`;
 
-                // Update each item's amount
                 item.querySelector('.amount').value = `${currencySymbol}${amount.toFixed(2)}`;
 
-                // Add to totals
                 subtotal += base;
                 totalDiscount += discount;
                 totalTax += tax;
@@ -2805,7 +3076,6 @@
 
             });
 
-            // Update summary
             const fmt = (n) => `${currencySymbol}${n.toFixed(2)}`;
 
             let totalQty = 0;
@@ -2827,10 +3097,8 @@
             const grandTotal = subtotal - totalDiscount + totalTax;
             document.getElementById('grand-total').innerText = fmt(grandTotal);
 
-            // Round to nearest whole amount
             let roundedTotal = Math.round(grandTotal);
 
-            // Round-off difference (+ = added, − = subtracted)
             let roundOff = (roundedTotal - grandTotal).toFixed(2);
             const roundOffNum = parseFloat(roundOff);
 
@@ -2877,13 +3145,17 @@
         function removeRow(button) {
             const itemBlock = button.closest('[data-item-id]');
             if (itemBlock) itemBlock.remove();
-            calculateInvoice();
 
-            // [GA] item hataya
+            // never leave the page without an item row
+            if (!document.querySelector('#form-container [data-item-id]')) addItemRow(true);
+
+            calculateInvoice();
+            if (typeof updateNextStep === 'function') updateNextStep();
+
             IzTrack.action('item_remove');
         }
 
-        // [GA] funnel 06 -> kisi item mein name + qty + rate teeno bhar gaye
+        // [GA] funnel 06 -> an item has name + qty + rate filled
         let gaItemCheckTimer = null;
         $(document).on('input change', '#form-container .add-items, #form-container .quantity, #form-container .rate', function() {
             clearTimeout(gaItemCheckTimer);
@@ -2907,6 +3179,7 @@
 
     <script>
         // Inventory search (suggestions dropdown per item row)
+        const itemAddUrl = @json($itemAddUrl);
         $(document).on('keyup', '.add-items', function() {
 
             let query = $(this).val();
@@ -2920,7 +3193,31 @@
                         query: query
                     },
                     success: function(data) {
-                        $('#item-list-' + row_id).fadeIn().html(data);
+                        // ignore an old answer if the user has typed something newer
+                        if ($('#item-' + row_id).val() !== query) return;
+
+                        const hasResults = $('<div>').html(data).find('.select-item').length > 0;
+
+                        if (hasResults) {
+                            $('#item-list-' + row_id).fadeIn().html(data);
+                        } else {
+                            // No saved item found: tell the user what to do next
+                            $('#item-list-' + row_id).html(`
+                <div class="ie-noclient">
+                    <div class="ie-noclient-t">No saved item found for "${escHtml(query)}"</div>
+                    <div class="ie-noclient-s">No problem. You can use it as a new item. Just enter the quantity and rate.</div>
+                    <button type="button" class="btn btn-primary btn-sm use-new-item" data-row="${escAttr(row_id)}">
+                        Use "${escHtml(query)}" as a new item
+                    </button>
+                    ${itemAddUrl ? `<div class="mt-2"><button type="button" class="btn btn-outline-primary btn-sm save-new-item" data-row="${escAttr(row_id)}" data-name="${escAttr(query)}">
+                        Save "${escHtml(query)}" to my items
+                    </button></div>` : ''}
+                </div>`).fadeIn();
+
+                            IzTrack.action('item_no_result', {}, {
+                                once: true
+                            });
+                        }
                     }
                 });
             } else {
@@ -2929,67 +3226,144 @@
 
         });
 
-        // Bound once (was re-bound on every keyup before)
-        $(document).on('click', '.select-item', function(e) {
-            e.preventDefault();
+        // "Use as a new item": close the list and move to the Rate field
+        $(document).on('click', '.use-new-item', function() {
+            const row = $(this).data('row');
+            $('#item-list-' + row).fadeOut().empty();
+            const $r = $('#item-' + row).closest('[data-item-id]');
+            IzTrack.action('item_add_from_search');
+            $r.find('.rate').trigger('focus');
+            updateNextStep();
+        });
 
-            // a) Find the parent .list-group to figure out which row to update:
-            const $listDiv = $(this).closest('.list-group');
-            const listDivId = $listDiv.attr('id'); // e.g. "item-list-3"
-            const rowIdx = listDivId.replace('item-list-', ''); // "3"
-
-            // b) Grab all data attributes from the clicked <a>:
-            const dbItemId = $(this).data('item_id'); // actual DB ID
-            const itemName = $(this).data('item_name'); // item name text
-            const hsnVal = $(this).data('hsn_sac'); // HSN/SAC
-            const rateVal = $(this).data('unit_price'); // unit price
-            const taxIdVal = $(this).data('tax_id'); // tax ID
-            const discountIdVal = $(this).data('discount_id');
-            const description = $(this).data('description');
-
-            // c) Set the input value (the <input id="item-3">) to the product name:
-            $(`#item-${rowIdx}`).val(itemName);
-
-            // d) Hide & clear that dropdown:
-            $listDiv.fadeOut().empty();
-
-            // e) Find the entire row container (<div data-item-id="3">) so we can fill HSN, rate, tax:
+        // Fill one item row from an item object (saved item, or an item just saved in the popup)
+        // d: { item_id, item_name, hsn_sac, unit_price, tax_id, discount_id, description }
+        function fillRowFromItem(rowIdx, d) {
             const $row = $(`#item-${rowIdx}`).closest('[data-item-id]');
+            if (!$row.length) return;
 
-            // f) Auto-fill description, HSN, Rate, and set the correct tax / discount
-            $row.find('.id_description').summernote('code', description);
-            if (description) {
+            $(`#item-${rowIdx}`).val(d.item_name);
+            $(`#item-list-${rowIdx}`).fadeOut().empty();
+
+            $row.find('.id_description').summernote('code', d.description || '');
+            if (d.description) {
                 $row.find('.ie-item-desc').addClass('is-open');
                 $row.find('.ie-desc-toggle').addClass('is-open');
             }
-            $row.find('.hsn').val(hsnVal);
+            $row.find('.hsn').val(d.hsn_sac);
             $row.find('.quantity').val(1);
-            $row.find('.rate').val(rateVal).trigger('input');
+            $row.find('.rate').val(d.unit_price).trigger('input');
 
-            $row.find('.tax-select option[tax-id="' + taxIdVal + '"]').prop('selected', true);
+            $row.find('.tax-select option[tax-id="' + d.tax_id + '"]').prop('selected', true);
             $row.find('.tax-select').trigger('change');
 
-            $row.find('.discount-select option[discount-id="' + discountIdVal + '"]').prop('selected', true);
+            $row.find('.discount-select option[discount-id="' + d.discount_id + '"]').prop('selected', true);
             $row.find('.discount-select').trigger('change');
 
-            // g) Submit the actual DB item_id via hidden input:
-            if ($(`#hidden-item-id-${rowIdx}`).length === 0) {
-                // Insert a hidden field if it doesn’t exist yet:
-                $(`<input type="hidden"
-                  name="item[${rowIdx}][item_id]"
-                  id="hidden-item-id-${rowIdx}"
-                  value="${dbItemId}">`)
-                    .appendTo($row);
-            } else {
-                $(`#hidden-item-id-${rowIdx}`).val(dbItemId);
+            // Submit the actual DB item_id via hidden input
+            if (d.item_id) {
+                if ($(`#hidden-item-id-${rowIdx}`).length === 0) {
+                    $(`<input type="hidden" name="item[${rowIdx}][item_id]" id="hidden-item-id-${rowIdx}" value="${escAttr(d.item_id)}">`).appendTo($row);
+                } else {
+                    $(`#hidden-item-id-${rowIdx}`).val(d.item_id);
+                }
             }
 
-            // h) Recompute invoice totals:
             calculateInvoice();
+            updateNextStep();
 
-            // [GA] inventory se item chuna + funnel 06 check
             IzTrack.action('item_from_inventory');
             IzTrack.check();
+        }
+
+        $(document).on('click', '.select-item', function(e) {
+            e.preventDefault();
+            const rowIdx = $(this).closest('.list-group').attr('id').replace('item-list-', '');
+            fillRowFromItem(rowIdx, $(this).data());
+        });
+
+        // "Save to my items": open the Add Item popup with the typed name
+        $(document).on('click', '.save-new-item', function() {
+            window.itemModalRow = $(this).data('row');
+            window.prefillItemName = $(this).data('name') || '';
+            $('#item-list-' + window.itemModalRow).fadeOut().empty();
+
+            IzTrack.action('item_modal_open');
+
+            const showItemPopup = function(html) {
+                $('.item-modal-body').html(html);
+                $('#item-modal').off('shown.bs.modal.lp').one('shown.bs.modal.lp', function() {
+                    const $n = $('#item-modal #id_item_name');
+                    if (window.prefillItemName && $n.length) $n.val(window.prefillItemName).trigger('input');
+                    window.prefillItemName = '';
+                });
+                $('#item-modal').modal('show');
+            };
+
+            const failItemPopup = function() {
+                Swal.fire({
+                    icon: 'error',
+                    title: 'Could not open the form',
+                    text: 'Please check your internet and try again.',
+                    confirmButtonText: 'OK'
+                });
+            };
+
+            $.ajax({
+                url: itemAddUrl,
+                type: 'GET',
+                headers: {
+                    'X-CSRF-TOKEN': IZ_CSRF
+                }
+            }).done(showItemPopup).fail(function() {
+                // some routes only accept POST
+                $.ajax({
+                    url: itemAddUrl,
+                    type: 'POST',
+                    headers: {
+                        'X-CSRF-TOKEN': IZ_CSRF
+                    }
+                }).done(showItemPopup).fail(failItemPopup);
+            });
+        });
+
+        // Called by the Add Item popup after the item is saved: put the new item into the row that asked for it
+        window.onItemSavedFromInvoice = function(saved) {
+            const row = saved.row;
+            $('#item-modal').modal('hide');
+
+            const manual = function() {
+                fillRowFromItem(row, {
+                    item_id: '',
+                    item_name: saved.name,
+                    hsn_sac: saved.hsn,
+                    unit_price: saved.price,
+                    tax_id: saved.tax_id,
+                    discount_id: saved.discount_id,
+                    description: saved.description
+                });
+            };
+
+            // Find the saved item so the row is linked to it (needed for the stock check)
+            $.ajax({
+                url: "{{ route('item.search') }}",
+                method: 'GET',
+                data: {
+                    query: saved.name
+                }
+            }).done(function(html) {
+                const $m = $('<div>').html(html).find('.select-item').filter(function() {
+                    return String($(this).data('item_name')) === String(saved.name);
+                }).first();
+
+                if ($m.length) fillRowFromItem(row, $m.data());
+                else manual();
+            }).fail(manual);
+        };
+
+        $(document).on('hidden.bs.modal', '#item-modal', function() {
+            window.itemModalRow = null;
+            $('.item-modal-body').empty();
         });
 
         // Click outside any suggestions list -> close them
@@ -3004,9 +3378,6 @@
     <script>
         // ======================================================================
         // Invoice draft autosave (localStorage)
-        // - saves the form automatically while the user types
-        // - on next visit asks: Restore Draft / Start Fresh
-        // - cleared automatically after the invoice is saved successfully
         // ======================================================================
         (function() {
             const DRAFT_KEY = 'invoicezy_add_invoice_draft_v1_{{ auth()->id() }}';
@@ -3076,7 +3447,7 @@
             function isMeaningful(d) {
                 return !!(d.client && d.client.id) ||
                     (d.items || []).some(function(i) {
-                        return i.name || i.rate || i.qty || i.description;
+                        return i.name || i.rate || i.description;
                     });
             }
 
@@ -3125,7 +3496,7 @@
 
             function restoreDraft(d) {
                 restoring = true;
-                IzTrack.pause(true); // [GA] restore ke time koi event nahi
+                IzTrack.pause(true); // [GA] no events while restoring
                 try {
                     // client
                     if (d.client && d.client.id) {
@@ -3150,7 +3521,7 @@
                         }
                     });
 
-                    // invoice number: auto number is NOT restored (it could be stale), only custom numbers
+                    // invoice number: the auto number is NOT restored (it could be old), only custom numbers
                     if (d.custom_mode) {
                         $('#invoiceModeSwitch').prop('checked', true).trigger('change');
                         setTimeout(function() {
@@ -3164,7 +3535,7 @@
                         if (d.upi_id) $('#upi_id').val(d.upi_id).trigger('change');
                     }
 
-                    // Bank transfer details (agar wo account abhi bhi active hai to hi select hoga)
+                    // Bank transfer details (selected only if that account is still active)
                     if (d.use_bank && $('#useBankToggle').length) {
                         $('#useBankToggle').prop('checked', true).trigger('change');
                         if (d.bank_account_id && $('#bank_account_id option[value="' + d.bank_account_id + '"]').length) {
@@ -3188,9 +3559,13 @@
                     if (d.notes) $('#id_invoice_notes').summernote('code', d.notes);
                     if (d.terms) $('#id_invoice_terms').summernote('code', d.terms);
 
-                    // items
+                    // items: remove the empty row that the page added, then add the saved items
+                    if ((d.items || []).length) {
+                        $('#form-container').empty();
+                    }
+
                     (d.items || []).forEach(function(it) {
-                        addItemRow();
+                        addItemRow(true);
                         const $r = $('#form-container [data-item-id]').last();
                         const idx = $r.attr('data-item-id');
 
@@ -3210,7 +3585,7 @@
                             $r.find('.ie-item-desc, .ie-desc-toggle').addClass('is-open');
                         }
 
-                        // keep the inventory item link (needed for stock check)
+                        // keep the inventory item link (needed for the stock check)
                         if (it.item_id) {
                             $('<input type="hidden" name="item[' + idx + '][item_id]" id="hidden-item-id-' + idx + '" value="' + it.item_id + '">').appendTo($r);
                         }
@@ -3225,9 +3600,10 @@
                         lastSaved = '';
                         saveDraftNow();
 
-                        // [GA] restore poora -> events chalu, draft ki state se funnel steps bhejo
                         IzTrack.pause(false);
                         IzTrack.check('draft');
+
+                        if (typeof updateNextStep === 'function') updateNextStep();
                     }, 900);
                 }
             }
@@ -3267,21 +3643,19 @@
                         });
                         Swal.fire({
                             icon: 'question',
-                            title: 'Unsaved Invoice Found',
-                            text: 'You have an unfinished invoice draft from ' + when + '. Do you want to restore it?',
+                            title: 'Continue your last invoice?',
+                            text: 'You have an unfinished invoice from ' + when + '. Do you want to continue with it?',
                             showDenyButton: true,
-                            confirmButtonText: 'Restore Draft',
-                            denyButtonText: 'Start Fresh',
+                            confirmButtonText: 'Yes, Continue',
+                            denyButtonText: 'No, Start New',
                             allowOutsideClick: false
                         }).then(function(res) {
                             if (res.isConfirmed) {
-                                // [GA] draft restore kiya
                                 IzTrack.action('draft_restored', {
                                     items: (draft.items || []).length
                                 });
                                 restoreDraft(draft);
                             } else {
-                                // [GA] draft chhod kar fresh start
                                 IzTrack.action('draft_discarded');
                                 try {
                                     localStorage.removeItem(DRAFT_KEY);
@@ -3298,7 +3672,7 @@
                     setTimeout(scheduleSave, 300);
                 });
 
-                // safety net: check every 4 sec (writes only if something changed)
+                // safety net: check every 4 seconds (writes only if something changed)
                 setInterval(saveDraftNow, 4000);
 
                 // browser close / tab switch / mobile app going to background

@@ -1,5 +1,48 @@
 <x-default-layout>
 
+    <script>
+        // One CSRF token + one helper to open every popup (client / edit client / tax / discount)
+        const IZ_CSRF = "{{ csrf_token() }}";
+
+        // o: { url, type, data, body (selector), modal (selector), onShown }
+        function loadPopup(o) {
+            $.ajax({
+                url: o.url,
+                type: o.type || 'GET',
+                data: o.data || {},
+                headers: {
+                    'X-CSRF-TOKEN': IZ_CSRF
+                }
+            }).done(function(html) {
+                $(o.body).html(html);
+                $(o.modal).off('shown.bs.modal.lp');
+                if (o.onShown) $(o.modal).one('shown.bs.modal.lp', o.onShown);
+                $(o.modal).modal('show');
+            }).fail(function() {
+                Swal.fire({
+                    icon: 'error',
+                    title: 'Could not open the form',
+                    text: 'Please check your internet and try again.',
+                    confirmButtonText: 'OK'
+                });
+            });
+        }
+
+        // Start Choices.js on selects inside a popup (only once per select)
+        function initChoicesIn(scope, ids) {
+            if (!window.Choices) return;
+            ids.forEach(function(id) {
+                const el = document.querySelector(scope + ' ' + id);
+                if (!el || el.closest('.choices')) return;
+                new Choices(el, {
+                    searchEnabled: true,
+                    itemSelectText: '',
+                    shouldSort: false
+                });
+            });
+        }
+    </script>
+
     <style>
         /* ==========================================================================
            Estimate add — premium SaaS look (scoped to .ie-page)
@@ -96,6 +139,19 @@
             .ie-page .ie-card-head { padding: 12px 14px; }
             .ie-page .ie-card-body { padding: 14px; }
         }
+
+        /* ---------- "no client / no item found" box inside the search lists ---------- */
+        .ie-noclient {
+            padding: 16px;
+            text-align: center;
+            border: 1px solid #c7d2fe;
+            border-radius: 14px;
+            background: #fff;
+            box-shadow: 0 14px 32px -18px rgba(79, 70, 229, .35);
+        }
+
+        .ie-noclient-t { font-size: 13.5px; font-weight: 700; color: #0f172a; word-break: break-word; }
+        .ie-noclient-s { margin: 4px 0 12px; font-size: 12.5px; line-height: 1.45; color: #64748b; }
 
         /* ---------- form controls ---------- */
         .ie-page .form-label,
@@ -705,9 +761,54 @@
             background: #10b981;
         }
 
-        /* modals */
-        .modal.fade .modal-content { border: 0; border-radius: 18px; overflow: hidden; }
+        /* ==========================================================================
+           POPUPS (modals): same size rules for every popup, scrolls inside, mobile friendly
+           ========================================================================== */
+        .modal .modal-dialog { margin: 1rem auto; }
+
+        .modal .modal-content {
+            display: flex;
+            flex-direction: column;
+            max-height: calc(100vh - 2rem);
+            max-height: calc(100dvh - 2rem);
+            border: 0;
+            border-radius: 18px;
+            overflow: hidden;
+        }
+
+        .modal .modal-header { flex: none; }
         .modal-header.bg-primary { background: linear-gradient(135deg, #4f46e5, #7c3aed) !important; }
+
+        /* the body of each popup scrolls inside the popup */
+        .modal .modal-content > [class*="-modal-body"],
+        .modal .modal-content > .modal-body {
+            flex: 1 1 auto;
+            min-height: 0;
+            overflow-y: auto;
+            overflow-x: hidden;
+            -webkit-overflow-scrolling: touch;
+            overscroll-behavior: contain;
+        }
+
+        /* popup forms bring their own save bar: keep it at the bottom of the popup, not the screen */
+        .modal [class*="sticky-actions"] {
+            position: sticky !important;
+            bottom: 0;
+            left: auto;
+            right: auto;
+            width: auto;
+            z-index: 5;
+        }
+
+        .modal .modal-footer:empty { display: none; }
+
+        @media (max-width: 575.98px) {
+            .modal .modal-dialog { margin: .5rem; max-width: none; }
+            .modal .modal-content { max-height: calc(100vh - 1rem); max-height: calc(100dvh - 1rem); border-radius: 16px; }
+            .modal .modal-header { padding: .75rem 1rem; }
+            .modal .modal-header .modal-title { font-size: 1.1rem; }
+            .modal .modal-content > [class*="-modal-body"] { padding-left: .75rem !important; padding-right: .75rem !important; }
+        }
 
         @media (prefers-reduced-motion: reduce) {
             .ie-page * { transition: none !important; }
@@ -727,6 +828,9 @@
     $bankAccounts = $data['bank_accounts'] ?? [];
     $estBankId = old('bank_account_id', '');
     $showBank = old('show_bank_details', 'N') === 'Y';
+
+    // Route that returns the "Add Item" popup form.
+    $itemAddUrl = \Illuminate\Support\Facades\Route::has('item.add') ? route('item.add') : '';
     @endphp
 
     <form action="{{ route('estimate.store') }}" id="estimate-generate" method="POST">
@@ -1188,83 +1292,116 @@
     </form>
 
 
+    <!-- Popups: moved to <body> by the script below, so they always open on top of everything -->
+
     <!-- Add Client Model -->
-    <div class="modal fade" id="client-modal" tabindex="-1" aria-labelledby="clientModalLabel" aria-hidden="true">
-        <div class="modal-dialog  modal-xl">
+    <div class="modal fade js-body-modal" id="client-modal" tabindex="-1" aria-labelledby="clientModalLabel" aria-hidden="true" data-bs-backdrop="static">
+        <div class="modal-dialog modal-dialog-centered modal-lg">
             <div class="modal-content">
-                <div class="modal-header bg-primary text-white rounded-top-3">
+                <div class="modal-header bg-primary text-white">
                     <h4 class="modal-title" id="clientModalLabel">Add Client</h4>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
-                <div class="client-modal-body py-3 px-3">
-
-                </div>
-                <div class="modal-footer">
-
-                </div>
+                <div class="client-modal-body py-3 px-3"></div>
             </div>
         </div>
     </div>
 
     <!-- Edit Client Model -->
-    <div class="modal fade" id="editClient-modal" tabindex="-1" aria-labelledby="editClientModalLabel" aria-hidden="true">
-        <div class="modal-dialog  modal-lg">
+    <div class="modal fade js-body-modal" id="editClient-modal" tabindex="-1" aria-labelledby="editClientModalLabel" aria-hidden="true" data-bs-backdrop="static">
+        <div class="modal-dialog modal-dialog-centered modal-lg">
             <div class="modal-content">
-                <div class="modal-header bg-primary text-white rounded-top-3">
+                <div class="modal-header bg-primary text-white">
                     <h4 class="modal-title" id="editClientModalLabel">Edit Client</h4>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
-                <div class="editClient-modal-body py-3 px-3">
-
-                </div>
-                <div class="modal-footer">
-
-                </div>
+                <div class="editClient-modal-body py-3 px-3"></div>
             </div>
         </div>
     </div>
 
 
     <!-- Add Tax Model -->
-    <div class="modal fade" id="tax-modal" tabindex="-1" aria-labelledby="taxModalLabel" aria-hidden="true">
-        <div class="modal-dialog  modal-md">
+    <div class="modal fade js-body-modal" id="tax-modal" tabindex="-1" aria-labelledby="taxModalLabel" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered modal-md">
             <div class="modal-content">
-                <div class="modal-header bg-primary text-white rounded-top-3">
+                <div class="modal-header bg-primary text-white">
                     <h4 class="modal-title" id="taxModalLabel">Add Tax</h4>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
-                <div class="tax-modal-body py-3 px-3">
-
-                </div>
-                <div class="modal-footer">
-
-                </div>
+                <div class="tax-modal-body py-3 px-3"></div>
             </div>
         </div>
     </div>
 
 
-    <!-- Add Dicount Model -->
-    <div class="modal fade" id="discount-modal" tabindex="-1" aria-labelledby="discountModalLabel" aria-hidden="true">
-        <div class="modal-dialog  modal-md">
+    <!-- Add Discount Model -->
+    <div class="modal fade js-body-modal" id="discount-modal" tabindex="-1" aria-labelledby="discountModalLabel" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered modal-md">
             <div class="modal-content">
-                <div class="modal-header bg-primary text-white rounded-top-3">
+                <div class="modal-header bg-primary text-white">
                     <h4 class="modal-title" id="discountModalLabel">Add Discount</h4>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
-                <div class="discount-modal-body py-3 px-3">
+                <div class="discount-modal-body py-3 px-3"></div>
+            </div>
+        </div>
+    </div>
 
+    <!-- Add Item Model -->
+    <div class="modal fade js-body-modal" id="item-modal" tabindex="-1" aria-labelledby="itemModalLabel" aria-hidden="true" data-bs-backdrop="static">
+        <div class="modal-dialog modal-dialog-centered modal-xl">
+            <div class="modal-content">
+                <div class="modal-header bg-primary text-white">
+                    <h4 class="modal-title" id="itemModalLabel">Add Item</h4>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
-                <div class="modal-footer">
-
-                </div>
+                <div class="item-modal-body py-3 px-3"></div>
             </div>
         </div>
     </div>
 
 
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/animate.css/4.1.1/animate.min.css" />
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+
+    <!-- Bootstrap JS: loaded only if the layout has not loaded it already (loading it twice breaks popups) -->
+    <script>
+        if (!window.bootstrap) {
+            document.write('<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"><\/script>');
+        }
+    </script>
+
+    <script>
+        // Move the popups to <body>: inside the page layout they can end up under the dark backdrop (cannot click)
+        document.addEventListener('DOMContentLoaded', function() {
+            document.querySelectorAll('.js-body-modal').forEach(function(m) {
+                document.body.appendChild(m);
+            });
+        });
+
+        // Empty popup contents when they close, so two forms never share the same field ids
+        $(document).on('hidden.bs.modal', '#client-modal', function() {
+            $('.client-modal-body').empty();
+        });
+        $(document).on('hidden.bs.modal', '#editClient-modal', function() {
+            $('.editClient-modal-body').empty();
+        });
+        $(document).on('hidden.bs.modal', '#tax-modal', function() {
+            $('.tax-modal-body').empty();
+        });
+        $(document).on('hidden.bs.modal', '#discount-modal', function() {
+            $('.discount-modal-body').empty();
+        });
+        $(document).on('hidden.bs.modal', '#item-modal', function() {
+            window.itemModalRow = null;
+            $('.item-modal-body').empty();
+        });
+
+        // Enter key must never submit (and reload) the estimate form
+        $(document).on('submit', '#estimate-generate', function(e) {
+            e.preventDefault();
+        });
+    </script>
 
 
     <script>
@@ -1326,6 +1463,7 @@
 
             const upiDropdown = document.getElementById('upiDropdownWrapper');
             const upiToggle = document.getElementById('useUpiToggle');
+            if (!upiDropdown || !upiToggle) return;
 
             if (upi == '1') {
                 $('#useUpiToggle').prop('checked', true);
@@ -1408,46 +1546,29 @@
     </script>
 
     <script>
+        // ---- Edit client popup ----
         $(document).on('click', '.edit-client', function(e) {
             e.preventDefault();
             $('.client-modal-body').empty();
             $('.editClient-modal-body').empty();
 
-            var client_code = $(this).attr('client-code');
+            loadPopup({
+                url: "{{ route('client.edit') }}",
+                type: 'POST',
+                data: {
+                    client_code: $(this).attr('client-code')
+                },
+                body: '.editClient-modal-body',
+                modal: '#editClient-modal',
+                onShown: function() {
+                    initChoicesIn('#editClient-modal', ['#id_country_id', '#id_state_id', '#id_currency_code', '#id_shipping_state_id', '#id_shipping_country_id']);
 
-            try {
-
-                $.ajax({
-                    url: "{{ route('client.edit') }}",
-                    data: {
-                        client_code: client_code
-                    },
-                    type: 'POST',
-                    headers: {
-                        'X-CSRF-TOKEN': '{{ csrf_token() }}'
-                    },
-                    success: function(response) {
-
-                        $('.editClient-modal-body').html(response);
-                        $('#editClient-modal').modal('show');
-
-                        $('#editClient-modal').on('shown.bs.modal', function() {
-
-                            ['#id_country_id', '#id_state_id', '#id_currency_code', '#id_shipping_state_id', '#id_shipping_country_id'].forEach(function(selector) {
-                                const el = document.querySelector(selector);
-                                if (!el) return;
-
-                                if (!el.choices) {
-                                    el.choices = new Choices(el, {
-                                        searchEnabled: true,
-                                        itemSelectText: '',
-                                        shouldSort: false
-                                    });
-                                }
-                            });
-
-                            $('#id_notes').summernote({
-                                placeholder: 'Enter notes...',
+                    // notes / terms editors exist only if the edit form has them
+                    ['#id_notes', '#id_terms'].forEach(function(sel) {
+                        const $el = $('#editClient-modal ' + sel);
+                        if ($el.length && !$el.next('.note-editor').length) {
+                            $el.summernote({
+                                placeholder: sel === '#id_notes' ? 'Enter notes...' : 'Enter terms...',
                                 height: 120,
                                 toolbar: [
                                     ['style', ['bold', 'italic', 'underline']],
@@ -1456,25 +1577,10 @@
                                     ['view', ['codeview']]
                                 ]
                             });
-
-                            $('#id_terms').summernote({
-                                placeholder: 'Enter terms...',
-                                height: 120,
-                                toolbar: [
-                                    ['style', ['bold', 'italic', 'underline']],
-                                    ['para', ['ul', 'ol', 'paragraph']],
-                                    ['insert', ['link']],
-                                    ['view', ['codeview']]
-                                ]
-                            });
-
-                        });
-                    }
-                });
-
-            } catch (error) {
-                console.error('Error:', error);
-            }
+                        }
+                    });
+                }
+            });
         });
     </script>
 
@@ -1520,6 +1626,15 @@
 
     <script>
         const editors = {};
+
+        // Small helpers to escape text before putting it into HTML
+        function escHtml(s) {
+            return $('<div>').text(s === null || s === undefined ? '' : String(s)).html();
+        }
+
+        function escAttr(s) {
+            return escHtml(s).replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+        }
 
         // ---- Validation errors: har error apne field ke neeche ----
         // Laravel key "item.1.name"  ->  [name="item[1][name]"]
@@ -1567,6 +1682,90 @@
                 // koi error chhoot na jaye -> page ke top par
                 $('#form-error-summary').removeClass('d-none').append('<div>' + message + '</div>');
             }
+        }
+
+        // ---- Show a chosen client on the page (used for search results AND for a client just created in the popup) ----
+        function applyClient(client) {
+            let addressHTML = '';
+
+            if (client.company_name) {
+                addressHTML += escHtml(client.company_name) + '<br>';
+            } else {
+                addressHTML += escHtml(client.client_name) + '<br>';
+            }
+            if (client.address_1) addressHTML += escHtml(client.address_1) + '<br>';
+            if (client.address_2) addressHTML += escHtml(client.address_2) + '<br>';
+            if (client.city) addressHTML += escHtml(client.city) + ' ';
+            if (client.state_name) addressHTML += escHtml(client.state_name) + ' ';
+            if (client.country_name) addressHTML += escHtml(client.country_name) + ' ';
+            if (client.zip) addressHTML += escHtml(client.zip);
+
+            $('#client').val(client.client_name);
+            $('#client_id').val(client.id);
+            $('#client_state_id').val(client.state_id === null || client.state_id === undefined ? '' : client.state_id);
+            window.currentClientCode = client.client_code || '';
+            $('#clientList').hide();
+
+            // Edit button (also for a client you just created)
+            let edit_client = `<button type="button" client-code="${escAttr(client.client_code)}" title="Edit client" class="edit-client btn btn-primary btn-sm rounded-circle d-flex align-items-center justify-content-center
+                   position-absolute shadow" style="width: 36px; height: 36px; bottom: 10px; right: 10px;">
+        <i class="bi bi-pencil-fill"></i>
+    </button>`;
+
+            $('#clientAddress').html(addressHTML + edit_client).show();
+
+            if (client.currency_code) $('#currency_code').val(client.currency_code).trigger('change');
+
+            $('#clientSearchBox').hide();
+            $('.change-client').show();
+            $('.new-client').hide();
+
+            if (typeof calculateestimate === 'function') calculateestimate();
+        }
+
+        // A client created in the "Add Client" popup is set by the popup itself, but without the Edit button.
+        // Load that client's details once and show it the normal way.
+        const enrichTried = {};
+
+        function enrichNewClient() {
+            const id = $('#client_id').val();
+            if (!id || $('#clientAddress .edit-client').attr('client-code') || enrichTried[id]) return;
+
+            const q = ($('#client').val() || '').trim();
+            if (q.length < 2) return;
+
+            enrichTried[id] = true;
+
+            $.ajax({
+                url: '{{ route("client.search") }}',
+                method: 'GET',
+                data: {
+                    query: q
+                },
+                success: function(list) {
+                    const c = (list || []).find(function(x) {
+                        return String(x.client_id) === String(id);
+                    });
+                    if (!c) return;
+                    applyClient(Object.assign({}, c, {
+                        id: c.client_id
+                    }));
+                }
+            });
+        }
+
+        // After the Add Client popup closes: make sure the new client is shown fully
+        $(document).on('hidden.bs.modal', '#client-modal', function() {
+            setTimeout(enrichNewClient, 400);
+        });
+
+        // ---- State rule ----
+        // Same state  -> CGST + SGST.  Different state -> IGST.
+        // If the client has NO state, treat it as the same state (CGST + SGST).
+        function isSameStateInvoice() {
+            const clientState = $('#client_state_id').val();
+            if (!clientState) return true;
+            return $('#user_state_id').val() == clientState;
         }
 
         document.addEventListener("DOMContentLoaded", function() {
@@ -1744,6 +1943,13 @@
                             window.location.href = xhr.responseJSON.redirect;
                         } else {
                             console.error("Error:", xhr.responseText);
+
+                            Swal.fire({
+                                icon: "error",
+                                title: "Could not save the estimate",
+                                text: "Something went wrong. Please check your internet and try again.",
+                                confirmButtonText: "OK"
+                            });
                         }
                     }
                 });
@@ -1755,117 +1961,117 @@
     <script>
         $(document).ready(function() {
 
-            $('#client').on('keyup', function() {
-                let query = $(this).val();
+            let clientSearchTimer = null;
+            let clientSearchSeq = 0;
 
-                if (query.length >= 2) {
-                    $.ajax({
-                        url: '{{ route("client.search") }}',
-                        method: 'GET',
-                        data: {
-                            query: query
-                        },
-                        success: function(data) {
-                            $('#clientList').html('');
-                            if (data.length > 0) {
-                                $('#clientList').show();
-                                $('#clientList').append(`<div class="p-2 rounded shadow-sm border" style="max-height:400px; overflow-y:auto; background-color:#f8f9fa;">`);
-                                data.forEach(function(client) {
-                                    $('#clientList').append(`
+            // Search while the user types (small delay so we do not call the server on every key)
+            $('#client').on('input keyup', function() {
+                const query = $(this).val().trim();
+
+                clearTimeout(clientSearchTimer);
+
+                if (query.length < 2) {
+                    $('#clientList').hide();
+                    return;
+                }
+
+                clientSearchTimer = setTimeout(function() {
+                    runClientSearch(query);
+                }, 250);
+            });
+
+            function runClientSearch(query) {
+                const seq = ++clientSearchSeq;
+
+                $.ajax({
+                    url: '{{ route("client.search") }}',
+                    method: 'GET',
+                    data: {
+                        query: query
+                    },
+                    success: function(data) {
+                        // ignore an old answer if the user has typed something newer
+                        if (seq !== clientSearchSeq) return;
+
+                        if (data.length > 0) {
+                            let html = '<div class="p-2 rounded shadow-sm border" style="max-height:400px; overflow-y:auto; background-color:#f8f9fa;">';
+
+                            data.forEach(function(client) {
+                                html += `
                 <a href="javascript:void(0);" class="list-group-item list-group-item-action mb-2 rounded shadow-sm p-3 select-client"
-                   data-id="${client.client_id}"
-                   data-client_code="${client.client_code}"
-                   data-company_name="${client.company_name ?? ''}"
-                   data-client_name="${client.client_name ?? ''}"
-                   data-address_1="${client.address_1 ?? ''}"
-                   data-address_2="${client.address_2 ?? ''}"
-                   data-city="${client.city ?? ''}"
-                   data-state_name="${client.state_name ?? ''}"
-                   data-state_id="${client.state_id ?? ''}"
-                   data-country_name="${client.country_name ?? ''}"
-                   data-currency_code="${client.currency_code ?? ''}"
-                   data-notes="${client.notes ?? ''}"
-                   data-terms="${client.terms ?? ''}"
-                   data-zip="${client.zip ?? ''}"
-                   data-email="${client.email ?? ''}"
-                   data-phone="${client.phone ?? ''}"
+                   data-id="${escAttr(client.client_id)}"
+                   data-client_code="${escAttr(client.client_code)}"
+                   data-company_name="${escAttr(client.company_name ?? '')}"
+                   data-client_name="${escAttr(client.client_name ?? '')}"
+                   data-address_1="${escAttr(client.address_1 ?? '')}"
+                   data-address_2="${escAttr(client.address_2 ?? '')}"
+                   data-city="${escAttr(client.city ?? '')}"
+                   data-state_name="${escAttr(client.state_name ?? '')}"
+                   data-state_id="${escAttr(client.state_id ?? '')}"
+                   data-country_name="${escAttr(client.country_name ?? '')}"
+                   data-currency_code="${escAttr(client.currency_code ?? '')}"
+                   data-notes="${escAttr(client.notes ?? '')}"
+                   data-terms="${escAttr(client.terms ?? '')}"
+                   data-zip="${escAttr(client.zip ?? '')}"
+                   data-email="${escAttr(client.email ?? '')}"
+                   data-phone="${escAttr(client.phone ?? '')}"
                    style="cursor:pointer; transition: all 0.2s ease-in-out;">
 
                    <div class="d-flex justify-content-between align-items-center">
                        <div>
                            <h6 class="mb-1 fw-bold text-primary">
-                               <i class="bi bi-building me-1"></i> ${client.client_name ?? ''}
+                               <i class="bi bi-building me-1"></i> ${escHtml(client.client_name ?? '')}
                            </h6>
                            <p class="mb-0 text-muted small">
-                               <i class="bi bi-geo-alt me-1"></i> ${client.address_1 ?? ''}, ${client.city ?? ''}
+                               <i class="bi bi-geo-alt me-1"></i> ${escHtml(client.address_1 ?? '')}, ${escHtml(client.city ?? '')}
                            </p>
                            <p class="mb-0 text-muted small">
-                               <i class="bi bi-envelope me-1"></i> ${client.email ??  'N/A'}
+                               <i class="bi bi-envelope me-1"></i> ${escHtml(client.email ?? 'N/A')}
                            </p>
                            <p class="mb-0 text-muted small">
-                               <i class="bi bi-telephone me-1"></i> ${client.phone ??  'N/A'}
+                               <i class="bi bi-telephone me-1"></i> ${escHtml(client.phone ?? 'N/A')}
                            </p>
                        </div>
-                       <span class="badge bg-success rounded-pill align-self-start">${client.currency_code ?? ''}</span>
+                       <span class="badge bg-success rounded-pill align-self-start">${escHtml(client.currency_code ?? '')}</span>
                    </div>
-                </a>
-            `);
-                                });
-                                $('#clientList').append(`</div>`);
-                            } else {
-                                $('#clientList').hide();
-                            }
+                </a>`;
+                            });
+
+                            html += '</div>';
+                            $('#clientList').html(html).show();
+                        } else {
+                            // No client found: offer to add this name as a new client
+                            $('#clientList').html(`
+                <div class="ie-noclient">
+                    <div class="ie-noclient-t">No client found for "${escHtml(query)}"</div>
+                    <div class="ie-noclient-s">You can add them as a new client.</div>
+                    <button type="button" class="btn btn-primary btn-sm new-client-from-search" data-name="${escAttr(query)}">
+                        + Add "${escHtml(query)}" as a new client
+                    </button>
+                </div>`).show();
                         }
-                    });
-                } else {
-                    $('#clientList').hide();
-                }
+                    }
+                });
+            }
+
+            // "Add as new client" button inside the search list
+            $(document).on('click', '.new-client-from-search', function() {
+                window.prefillClientName = $(this).data('name') || '';
+                $('#clientList').hide();
+                openNewClientPopup();
             });
 
             // Select client
-            $(document).on('click', '#clientList a', function(e) {
+            $(document).on('click', '#clientList a.select-client', function(e) {
                 e.preventDefault();
-
-                let client = $(this).data();
-                let addressHTML = '';
-
-                if (client.company_name) {
-                    addressHTML += client.company_name + '<br>';
-                } else {
-                    addressHTML += client.client_name + '<br>';
-                }
-                if (client.address_1) addressHTML += client.address_1 + '<br>';
-                if (client.address_2) addressHTML += client.address_2 + '<br>';
-                if (client.city) addressHTML += client.city + ' ';
-                if (client.state_name) addressHTML += client.state_name + ' ';
-                if (client.country_name) addressHTML += client.country_name + ' ';
-                if (client.zip) addressHTML += client.zip;
-
-                $('#client').val(client.client_name);
-                $('#client_id').val(client.id);
-                $('#client_state_id').val(client.state_id);
-                $('#clientList').hide();
-
-                let edit_client = `<button client-code="${client.client_code}"  class="edit-client btn btn-primary btn-sm rounded-circle d-flex align-items-center justify-content-center
-                   position-absolute shadow" style="width: 36px; height: 36px; bottom: 10px; right: 10px;" data-bs-toggle="modal" data-bs-target="#editClientAddressModal">
-        <i class="bi bi-pencil-fill"></i>
-    </button>`;
-
-                $('#clientAddress').html(addressHTML + edit_client).show();
-
-                $('#currency_code').val(client.currency_code).trigger('change');
-
-                $('#clientSearchBox').hide();
-                $('.change-client').show();
-                $('.new-client').hide();
-
-                calculateestimate();
+                applyClient($(this).data());
             });
 
-            // Change / Edit client
+            // Change client
             $('.change-client').on('click', function(e) {
                 $('#client').val('');
                 $('#client_id').val('');
+                $('#client_state_id').val('');
                 $('#clientAddress').hide().html('');
                 $('#clientList').hide();
                 $('#clientSearchBox').show();
@@ -1898,8 +2104,6 @@
     </script>
 
 
-    <!-- Bootstrap 5 JS Bundle -->
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
     <script>
         const discountOptions = `{!! collect($data['discounts'])->map(function($d) {
         return "<option value='" . $d->percent . "' discount-id='" . $d->discount_id . "'  >" . e($d->name) . " (" . $d->percent . "%)</option>";
@@ -1919,7 +2123,7 @@
             currencies.map(cur => [cur.currency_code, cur.currency_symbol])
         );
 
-        var itemCount = "{{ $itemCount }}";
+        var itemCount = parseInt("{{ $itemCount }}", 10) || 0;
         let currencySymbol = '$'; // Default currency
 
         $(document).ready(function() {
@@ -2024,7 +2228,7 @@
     `;
 
             formContainer.appendChild(itemRow);
-            lucide.createIcons();
+            if (window.lucide) lucide.createIcons();
 
             $(itemRow).find('.id_description').summernote({
                 placeholder: 'Enter Description...',
@@ -2119,6 +2323,11 @@
             let total_igstAmount = 0;
             let total_taxable = 0;
 
+            // CGST+SGST or IGST rows: decided once (also correct when there are no items)
+            const isSameState = isSameStateInvoice();
+            $('.same-state-class').toggleClass('d-none', !isSameState);
+            $('.diffrent-state-class').toggleClass('d-none', isSameState);
+
             const items = document.querySelectorAll('[data-item-id]');
             items.forEach((item) => {
                 const quantity = parseFloat(item.querySelector('.quantity').value || 0);
@@ -2131,23 +2340,14 @@
 
                 const taxable = base - discount;
 
-                let isSameState = $('#user_state_id').val() == $('#client_state_id').val();
-
                 let cgstPercent = 0;
                 let sgstPercent = 0;
                 let igstPercent = 0;
 
                 if (isSameState) {
-                    $('.same-state-class').removeClass('d-none');
-                    $('.diffrent-state-class').addClass('d-none');
                     cgstPercent = taxPercent / 2;
                     sgstPercent = taxPercent / 2;
-                    igstPercent = 0;
                 } else {
-                    $('.same-state-class').addClass('d-none');
-                    $('.diffrent-state-class').removeClass('d-none');
-                    cgstPercent = 0;
-                    sgstPercent = 0;
                     igstPercent = taxPercent;
                 }
 
@@ -2260,6 +2460,8 @@
 
     <script>
         // Inventory search (suggestions dropdown per item row)
+        const itemAddUrl = @json($itemAddUrl);
+
         $(document).on('keyup', '.add-items', function() {
 
             let query = $(this).val();
@@ -2273,7 +2475,27 @@
                         query: query
                     },
                     success: function(data) {
-                        $('#item-list-' + row_id).fadeIn().html(data);
+                        // ignore an old answer if the user has typed something newer
+                        if ($('#item-' + row_id).val() !== query) return;
+
+                        const hasResults = $('<div>').html(data).find('.select-item').length > 0;
+
+                        if (hasResults) {
+                            $('#item-list-' + row_id).fadeIn().html(data);
+                        } else {
+                            // No saved item found: offer to use it as a new item or save it to "my items"
+                            $('#item-list-' + row_id).html(`
+                <div class="ie-noclient">
+                    <div class="ie-noclient-t">No saved item found for "${escHtml(query)}"</div>
+                    <div class="ie-noclient-s">You can use it as a new item. Just enter the quantity and rate.</div>
+                    <button type="button" class="btn btn-primary btn-sm use-new-item" data-row="${escAttr(row_id)}">
+                        Use "${escHtml(query)}" as a new item
+                    </button>
+                    ${itemAddUrl ? `<div class="mt-2"><button type="button" class="btn btn-outline-primary btn-sm save-new-item" data-row="${escAttr(row_id)}" data-name="${escAttr(query)}">
+                        Save "${escHtml(query)}" to my items
+                    </button></div>` : ''}
+                </div>`).fadeIn();
+                        }
                     }
                 });
             } else {
@@ -2281,49 +2503,131 @@
             }
         });
 
-        // Bound once
-        $(document).on('click', '.select-item', function(e) {
-            e.preventDefault();
-
-            const $listDiv = $(this).closest('.list-group');
-            const listDivId = $listDiv.attr('id'); // e.g. "item-list-3"
-            const rowIdx = listDivId.replace('item-list-', '');
-
-            const dbItemId = $(this).data('item_id');
-            const itemName = $(this).data('item_name');
-            const hsnVal = $(this).data('hsn_sac');
-            const rateVal = $(this).data('unit_price');
-            const taxIdVal = $(this).data('tax_id');
-            const discountIdVal = $(this).data('discount_id');
-
-            $(`#item-${rowIdx}`).val(itemName);
-
-            $listDiv.fadeOut().empty();
-
+        // Fill one item row from an item object (saved item, or an item just saved in the popup)
+        // d: { item_id, item_name, hsn_sac, unit_price, tax_id, discount_id, description }
+        function fillRowFromItem(rowIdx, d) {
             const $row = $(`#item-${rowIdx}`).closest('[data-item-id]');
+            if (!$row.length) return;
 
-            $row.find('.hsn').val(hsnVal);
+            $(`#item-${rowIdx}`).val(d.item_name);
+            $(`#item-list-${rowIdx}`).fadeOut().empty();
+
+            $row.find('.id_description').summernote('code', d.description || '');
+            if (d.description) {
+                $row.find('.ie-item-desc').addClass('is-open');
+                $row.find('.ie-desc-toggle').addClass('is-open');
+            }
+            $row.find('.hsn').val(d.hsn_sac);
             $row.find('.quantity').val(1);
-            $row.find('.rate').val(rateVal).trigger('input');
+            $row.find('.rate').val(d.unit_price).trigger('input');
 
-            $row.find('.tax-select option[tax-id="' + taxIdVal + '"]').prop('selected', true);
+            $row.find('.tax-select option[tax-id="' + d.tax_id + '"]').prop('selected', true);
             $row.find('.tax-select').trigger('change');
 
-            $row.find('.discount-select option[discount-id="' + discountIdVal + '"]').prop('selected', true);
+            $row.find('.discount-select option[discount-id="' + d.discount_id + '"]').prop('selected', true);
             $row.find('.discount-select').trigger('change');
 
-            if ($(`#hidden-item-id-${rowIdx}`).length === 0) {
-                $(`<input type="hidden"
-                  name="item[${rowIdx}][item_id]"
-                  id="hidden-item-id-${rowIdx}"
-                  value="${dbItemId}">`)
-                    .appendTo($row);
-            } else {
-                $(`#hidden-item-id-${rowIdx}`).val(dbItemId);
+            // Submit the actual DB item_id via hidden input
+            if (d.item_id) {
+                if ($(`#hidden-item-id-${rowIdx}`).length === 0) {
+                    $(`<input type="hidden" name="item[${rowIdx}][item_id]" id="hidden-item-id-${rowIdx}" value="${escAttr(d.item_id)}">`).appendTo($row);
+                } else {
+                    $(`#hidden-item-id-${rowIdx}`).val(d.item_id);
+                }
             }
 
             calculateestimate();
+        }
+
+        $(document).on('click', '.select-item', function(e) {
+            e.preventDefault();
+            const rowIdx = $(this).closest('.list-group').attr('id').replace('item-list-', '');
+            fillRowFromItem(rowIdx, $(this).data());
         });
+
+        // "Use as a new item": close the list and move to the Rate field
+        $(document).on('click', '.use-new-item', function() {
+            const row = $(this).data('row');
+            $('#item-list-' + row).fadeOut().empty();
+            $('#item-' + row).closest('[data-item-id]').find('.rate').trigger('focus');
+        });
+
+        // "Save to my items": open the Add Item popup with the typed name
+        $(document).on('click', '.save-new-item', function() {
+            window.itemModalRow = $(this).data('row');
+            window.prefillItemName = $(this).data('name') || '';
+            $('#item-list-' + window.itemModalRow).fadeOut().empty();
+
+            const showItemPopup = function(html) {
+                $('.item-modal-body').html(html);
+                $('#item-modal').off('shown.bs.modal.lp').one('shown.bs.modal.lp', function() {
+                    const $n = $('#item-modal #id_item_name');
+                    if (window.prefillItemName && $n.length) $n.val(window.prefillItemName).trigger('input');
+                    window.prefillItemName = '';
+                });
+                $('#item-modal').modal('show');
+            };
+
+            const failItemPopup = function() {
+                Swal.fire({
+                    icon: 'error',
+                    title: 'Could not open the form',
+                    text: 'Please check your internet and try again.',
+                    confirmButtonText: 'OK'
+                });
+            };
+
+            $.ajax({
+                url: itemAddUrl,
+                type: 'GET',
+                headers: {
+                    'X-CSRF-TOKEN': IZ_CSRF
+                }
+            }).done(showItemPopup).fail(function() {
+                // some routes only accept POST
+                $.ajax({
+                    url: itemAddUrl,
+                    type: 'POST',
+                    headers: {
+                        'X-CSRF-TOKEN': IZ_CSRF
+                    }
+                }).done(showItemPopup).fail(failItemPopup);
+            });
+        });
+
+        // Called by the Add Item popup after the item is saved: put the new item into the row that asked for it
+        window.onItemSavedFromInvoice = function(saved) {
+            const row = saved.row;
+            $('#item-modal').modal('hide');
+
+            const manual = function() {
+                fillRowFromItem(row, {
+                    item_id: '',
+                    item_name: saved.name,
+                    hsn_sac: saved.hsn,
+                    unit_price: saved.price,
+                    tax_id: saved.tax_id,
+                    discount_id: saved.discount_id,
+                    description: saved.description
+                });
+            };
+
+            // Find the saved item so the row is linked to it
+            $.ajax({
+                url: "{{ route('item.search') }}",
+                method: 'GET',
+                data: {
+                    query: saved.name
+                }
+            }).done(function(html) {
+                const $m = $('<div>').html(html).find('.select-item').filter(function() {
+                    return String($(this).data('item_name')) === String(saved.name);
+                }).first();
+
+                if ($m.length) fillRowFromItem(row, $m.data());
+                else manual();
+            }).fail(manual);
+        };
 
         // Click outside any suggestions list -> close them
         $(document).on('click', function(e) {
@@ -2335,27 +2639,17 @@
 
 
     <script>
+        // ---- Discount / Tax dropdowns: "Add New" opens a popup ----
         $(document).on("change", ".discount-select", function() {
-            let selectedVal = $(this).val();
-
-            if (selectedVal === "new") {
+            if ($(this).val() === "new") {
                 $(this).val("0");
-                $('.editDiscount-modal-body').empty();
-                try {
-                    $.ajax({
-                        url: "{{ route('discount.add') }}",
-                        type: 'GET',
-                        headers: {
-                            'X-CSRF-TOKEN': '{{ csrf_token() }}'
-                        },
-                        success: function(response) {
-                            $('.discount-modal-body').html(response);
-                            $('#discount-modal').modal('show');
-                        }
-                    });
-                } catch (error) {
-                    console.error('Error:', error);
-                }
+                $('.discount-modal-body').empty();
+                loadPopup({
+                    url: "{{ route('discount.add') }}",
+                    type: 'GET',
+                    body: '.discount-modal-body',
+                    modal: '#discount-modal'
+                });
             } else {
                 calculateestimate();
             }
@@ -2363,88 +2657,48 @@
 
 
         $(document).on("change", ".tax-select", function() {
-            let selectedVal = $(this).val();
-
-            if (selectedVal === "new") {
+            if ($(this).val() === "new") {
                 $(this).val("0");
-                $('.edittax-modal-body').empty();
-                try {
-                    $.ajax({
-                        url: "{{ route('tax.add') }}",
-                        type: 'GET',
-                        headers: {
-                            'X-CSRF-TOKEN': '{{ csrf_token() }}'
-                        },
-                        success: function(response) {
-                            $('.tax-modal-body').html(response);
-                            $('#tax-modal').modal('show');
-                        }
-                    });
-                } catch (error) {
-                    console.error('Error:', error);
-                }
+                $('.tax-modal-body').empty();
+                loadPopup({
+                    url: "{{ route('tax.add') }}",
+                    type: 'GET',
+                    body: '.tax-modal-body',
+                    modal: '#tax-modal'
+                });
             } else {
                 calculateestimate();
             }
         });
 
+        // ---- Add new client popup (a function, so it works even if no ".new-client" button is on the page) ----
+        function openNewClientPopup() {
+            // never keep an old edit form in the page (it has the same field ids)
+            $('.editClient-modal-body').empty();
+
+            loadPopup({
+                url: "{{ route('client.add') }}",
+                type: 'POST',
+                data: {
+                    client_id: 0
+                },
+                body: '.client-modal-body',
+                modal: '#client-modal',
+                onShown: function() {
+                    initChoicesIn('#client-modal', ['#id_country_id', '#id_state_id', '#id_currency_code', '#id_shipping_country_id', '#id_shipping_state_id']);
+
+                    // If the user came from "Add as new client" in the search list, fill the name they typed
+                    if (window.prefillClientName) {
+                        $('#client-modal #id_client_name').val(window.prefillClientName).trigger('input');
+                        window.prefillClientName = '';
+                    }
+                }
+            });
+        }
+
         $(document).on('click', '.new-client', function(e) {
             e.preventDefault();
-
-            var client_id = 0;
-
-            try {
-
-                $.ajax({
-                    url: "{{ route('client.add') }}",
-                    data: {
-                        client_id: client_id
-                    },
-                    type: 'POST',
-                    headers: {
-                        'X-CSRF-TOKEN': '{{ csrf_token() }}'
-                    },
-                    success: function(response) {
-
-                        $('.client-modal-body').html(response);
-                        $('#client-modal').modal('show');
-
-                        $('#client-modal').on('shown.bs.modal', function() {
-                            ['#id_country_id', '#id_state_id', '#id_currency_code'].forEach(function(selector) {
-                                new Choices(selector, {
-                                    searchEnabled: true,
-                                    itemSelectText: '',
-                                });
-                            });
-                        });
-
-                        $('#id_notes').summernote({
-                            placeholder: 'Enter notes...',
-                            height: 120,
-                            toolbar: [
-                                ['style', ['bold', 'italic', 'underline']],
-                                ['para', ['ul', 'ol', 'paragraph']],
-                                ['insert', ['link']],
-                                ['view', ['codeview']]
-                            ]
-                        });
-
-                        $('#id_terms').summernote({
-                            placeholder: 'Enter terms...',
-                            height: 120,
-                            toolbar: [
-                                ['style', ['bold', 'italic', 'underline']],
-                                ['para', ['ul', 'ol', 'paragraph']],
-                                ['insert', ['link']],
-                                ['view', ['codeview']]
-                            ]
-                        });
-                    }
-                });
-
-            } catch (error) {
-                console.error('Error:', error);
-            }
+            openNewClientPopup();
         });
     </script>
 

@@ -9,7 +9,7 @@
     .client-form-wrap .ce-head > *{position:relative;z-index:1}
     .client-form-wrap .ce-av{flex:none;width:54px;height:54px;border-radius:16px;display:grid;place-items:center;font-size:20px;font-weight:800;color:#fff;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.28)}
     .client-form-wrap .ce-av i{color:#fff!important;font-size:18px}
-    .client-form-wrap .ce-htext{min-width:0}
+    .client-form-wrap .ce-htext{min-width:0;flex:1 1 180px}
     .client-form-wrap .ce-head small{display:block;color:#c7d2fe;font-size:11.5px;text-transform:uppercase;letter-spacing:.14em;margin-bottom:3px}
     .client-form-wrap .ce-head h4{margin:0;color:#fff;font-size:20px;font-weight:800;letter-spacing:-.02em;word-break:break-word}
     .client-form-wrap .ce-sub{margin:3px 0 0;color:#c7d2fe;font-size:13px;word-break:break-word}
@@ -87,7 +87,7 @@
     .client-form-wrap input[type=number]::-webkit-outer-spin-button,.client-form-wrap input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
     .client-form-wrap input[type=number]{-moz-appearance:textfield}
 
-    /* ---------- Choices.js (state dropdowns) ---------- */
+    /* ---------- Choices.js (country / state / currency dropdowns) ---------- */
     .client-form-wrap .choices{margin:0;position:relative}
     .client-form-wrap .choices.is-open{z-index:6}
     .client-form-wrap .choices[data-type*=select-one] .choices__inner{display:flex;align-items:center;min-height:48px;padding:0 14px;border:1.5px solid #e2e8f0;border-radius:12px;background:#f8fafc;font-size:14.5px;color:var(--ink);transition:.2s}
@@ -126,7 +126,7 @@
 
     .client-form-wrap .ce-hide{display:none!important}
 
-    /* ---------- responsive ---------- */
+    /* ---------- responsive (works inside a popup of any width) ---------- */
     @container cebody (max-width:560px){
         .client-form-wrap .ce-grid{grid-template-columns:1fr}
     }
@@ -135,15 +135,17 @@
     }
     @media (max-width:575px){
         .client-form-wrap .ce-grid{grid-template-columns:1fr}
-        .client-form-wrap .ce-head{padding:18px}
+        .client-form-wrap .ce-head{padding:16px;gap:12px}
         .client-form-wrap .ce-head h4{font-size:17px}
         .client-form-wrap .ce-hright{margin-left:0;width:100%}
-        .client-form-wrap .ce-tab{flex-direction:column;justify-content:center;gap:6px;padding:10px 6px;text-align:center}
+        .client-form-wrap .ce-tabs{gap:4px;padding:4px}
+        .client-form-wrap .ce-tab{flex-direction:column;justify-content:center;gap:6px;padding:10px 4px;text-align:center}
         .client-form-wrap .ce-tabt{flex:none;width:100%}
         .client-form-wrap .ce-tabt b{font-size:12px;white-space:normal}
         .client-form-wrap .ce-badge{position:absolute;top:6px;right:6px;padding:2px 7px;font-size:10px}
         .client-form-wrap .ce-tab.has-error::after{right:auto;left:8px}
-        .client-form-wrap .ce-card-h,.client-form-wrap .ce-card-b,.client-form-wrap .ce-card-f{padding-left:18px;padding-right:18px}
+        .client-form-wrap .ce-card-h,.client-form-wrap .ce-card-b,.client-form-wrap .ce-card-f{padding-left:16px;padding-right:16px}
+        .client-form-wrap .ce-card-f .ce-btn{flex:1;justify-content:center}
         .client-form-wrap .ce-ship{flex-wrap:wrap}
     }
 </style>
@@ -326,6 +328,7 @@
                         <div class="ce-field">
                             <label class="form-label" for="id_state_id">
                                 <i class="fas fa-map ce-li"></i>State<span class="req">*</span>
+                                <button type="button" class="ce-help" data-bs-toggle="tooltip" data-bs-placement="top" title="Used to split GST correctly: same state as you = CGST + SGST, another state = IGST.">?</button>
                             </label>
                             <select name="state_id" id="id_state_id" class="form-select">
                                 <option value="">Please Select</option>
@@ -496,6 +499,9 @@
             b.setAttribute('aria-selected', on ? 'true' : 'false');
         });
         panels.forEach(function (p) { p.classList.toggle('active', p.dataset.panel === name); });
+        // inside a popup: start each tab from the top
+        var scroller = root.closest('[class*="-modal-body"]');
+        if (scroller) scroller.scrollTop = 0;
     }
     tabBtns.forEach(function (btn) { btn.addEventListener('click', function () { goToTab(btn.dataset.tab); }); });
     qa('.ce-next').forEach(function (btn) { btn.addEventListener('click', function () { goToTab(btn.dataset.next); }); });
@@ -510,7 +516,10 @@
         else { q('#ce_av').innerHTML = '<i class="fas fa-user-plus"></i>'; }
         q('#ce_sub').textContent = compInp.value.trim() || mailInp.value.trim() || 'Fill in the details for the new client';
     }
-    [nameInp, compInp, mailInp].forEach(function (i) { i.addEventListener('input', refreshHead); });
+    // jQuery binding also catches the jQuery .trigger('input') used when the name is pre-filled from the invoice page
+    if (window.jQuery) { window.jQuery([nameInp, compInp, mailInp]).on('input change', refreshHead); }
+    else { [nameInp, compInp, mailInp].forEach(function (i) { i.addEventListener('input', refreshHead); }); }
+    refreshHead();
 
     /* ---------- status switch (hidden select stays the source of truth) ---------- */
     q('#ce_status_switch').addEventListener('change', function () {
@@ -539,13 +548,23 @@
 
     /* ---------- tooltips (scoped to this form) ---------- */
     if (window.bootstrap) {
-        qa('[data-bs-toggle="tooltip"]').forEach(function (el) { new bootstrap.Tooltip(el); });
+        qa('[data-bs-toggle="tooltip"]').forEach(function (el) { new bootstrap.Tooltip(el, { container: 'body' }); });
+        // tooltips must not stay on screen when the popup closes
+        var modalEl = form.closest('.modal');
+        if (modalEl) {
+            modalEl.addEventListener('hide.bs.modal', function () {
+                qa('[data-bs-toggle="tooltip"]').forEach(function (el) {
+                    var t = bootstrap.Tooltip.getInstance(el);
+                    if (t) t.dispose();
+                });
+            });
+        }
     }
 
     /* ---------- Enter key => save ---------- */
     form.addEventListener('submit', function (e) {
         e.preventDefault();
-        var btn = document.querySelector('.save-client');
+        var btn = form.querySelector('.save-client') || document.querySelector('#client-modal .save-client');
         if (btn) btn.click();
     });
 
@@ -553,15 +572,21 @@
     var $ = window.jQuery;
     if (!$) return;
 
-    $(document).off('click.ceSave').on('click.ceSave', '.save-client', function (e) {
+    $(document).off('click.ceSave').on('click.ceSave', '#add-client-form .save-client, .save-client', function (e) {
         var f = document.getElementById('add-client-form');
         if (!f) return;
         e.preventDefault();
+        if ($(this).data('saving')) return; // ignore double clicks
 
         const formData = new FormData(f);
 
-        formData.append('notes', $('#id_notes').summernote('code'));
-        formData.append('terms', $('#id_terms').summernote('code'));
+        // Notes / terms editors are not part of this form any more.
+        // Only send them if they exist inside this form.
+        if ($('#add-client-form #id_notes').length) formData.append('notes', $('#add-client-form #id_notes').summernote('code'));
+        if ($('#add-client-form #id_terms').length) formData.append('terms', $('#add-client-form #id_terms').summernote('code'));
+
+        var $btn = $(this);
+        $btn.data('saving', true);
 
         Swal.fire({
             title: "Processing...",
@@ -584,10 +609,12 @@
             beforeSend: function() {
                 $('#add-client-form .error').remove();
                 $('#add-client-form .is-invalid').removeClass('is-invalid');
+                $('#add-client-form .choices').removeClass('is-invalid');
                 $('#add-client-form .ce-tab').removeClass('has-error');
             },
             success: function(response) {
                 Swal.close();
+                $btn.data('saving', false);
 
                 if (response.error === 1) {
                     $.each(response.errors, function(field, messages) {
@@ -603,7 +630,7 @@
                         if (holder.length) holder.append(errorHtml); else inputField.after(errorHtml);
                     });
 
-                    // errors wale tabs par red dot + pehle error wale tab par jump
+                    // red dot on tabs that have errors + jump to the first tab with an error
                     $('#add-client-form .ce-panel').each(function() {
                         if ($(this).find('.error').length) {
                             $('#add-client-form .ce-tab[data-tab="' + $(this).attr('data-panel') + '"]').addClass('has-error');
@@ -618,77 +645,105 @@
 
                     Swal.fire({
                         icon: "warning",
-                        title: "Warning!",
-                        text: "Please check the form carefully!",
+                        title: "Please check the form",
+                        text: "Fix the fields marked in red and try again.",
                         position: "center",
                         toast: true,
                         showConfirmButton: false,
                         timer: 3000
                     });
                 } else {
+                    // Read what the user entered BEFORE the popup closes (it is emptied after it is hidden)
+                    var val = function(sel) { return ($('#add-client-form ' + sel).val() || '').toString().trim(); };
+                    var selText = function(sel) { return $('#add-client-form ' + sel).val() ? $('#add-client-form ' + sel + ' option:selected').text().trim() : ''; };
+
+                    var client = {
+                        id: response.client_id,
+                        client_id: response.client_id,
+                        client_code: response.client_code || '',
+                        client_name: val('#id_client_name'),
+                        company_name: val('#id_company_name'),
+                        email: val('#id_email'),
+                        phone: val('#id_phone'),
+                        address_1: val('#id_address_1'),
+                        address_2: val('#id_address_2'),
+                        city: val('#id_city'),
+                        zip: val('#id_zip'),
+                        state_id: val('#id_state_id'),
+                        state_name: selText('#id_state_id'),
+                        country_name: selText('#id_country_id'),
+                        currency_code: val('#id_currency_code')
+                    };
+
                     Swal.fire({
                         icon: "success",
                         title: "Client Added Successfully!",
                         text: response.message,
                         position: "center",
-                        toast: false, // make it popup centered, not small toast
+                        toast: false,
                         showConfirmButton: false,
-                        timer: 2000 // show for 2 seconds
+                        timer: 2000
                     }).then(function() {
-                        $('#client-modal').modal('hide');
 
-                        if ( window.location.href.includes("/invoice/add") || window.location.href.includes("/invoice/edit") ||
-                        window.location.href.includes("/estimate/add") || window.location.href.includes("/estimate/edit")
+                        var href = window.location.href;
+                        var onInvoiceOrEstimate = href.includes("/invoice/add") || href.includes("/invoice/edit") ||
+                            href.includes("/estimate/add") || href.includes("/estimate/edit");
 
-                        ) {
+                        if (onInvoiceOrEstimate) {
 
-                            let addressHTML = '';
-
-                            if ($('#id_company_name').val() ) {
-                                addressHTML += $('#id_company_name').val()  + '<br>';
+                            if (typeof window.applyClient === 'function') {
+                                // Add Invoice page: shows the client with the Edit button, state and currency
+                                window.applyClient(client);
                             } else {
-                                addressHTML += $('#id_client_name').val() + '<br>';
+                                // Other pages (invoice edit, estimate): set the client the simple way
+                                var addressHTML = (client.company_name || client.client_name) + '<br>';
+                                if (client.address_1) addressHTML += client.address_1 + '<br>';
+                                if (client.address_2) addressHTML += client.address_2 + '<br>';
+                                if (client.state_name) addressHTML += client.state_name + ' ';
+                                if (client.country_name) addressHTML += client.country_name + ' ';
+                                if (client.zip) addressHTML += client.zip;
+
+                                $('#client').val(client.client_name);
+                                $('#client_id').val(response.client_id);
+                                $('#client_state_id').val(client.state_id);
+                                $('#clientList').hide();
+                                $('#clientAddress').html(addressHTML).show();
+
+                                if (client.currency_code && $('#currency_code').length) {
+                                    $('#currency_code').val(client.currency_code).trigger('change');
+                                }
+
+                                $('#clientSearchBox').hide();
+                                $('.change-client').show();
+                                $('.new-client').hide();
                             }
-                            if ($('#id_address_1').val()) addressHTML += $('#id_address_1').val() + '<br>';
-                            if ($('#id_address_2').val()) addressHTML += $('#id_address_2').val() + '<br>';
-                            if ($('#id_state_id option:selected').text()) addressHTML += $('#id_state_id option:selected').text() + ' ';
-                            if ($('#id_country_id option:selected').text()) addressHTML += $('#id_country_id option:selected').text() + ' ';
-                            if ($('#id_zip').val()) addressHTML += $('#id_zip').val();
 
-                            $('#client').val($('#id_client_name').val());
-                            $('#client_id').val(response.client_id);
-                            $('#clientList').hide();
-
-                            $('#clientAddress').html(addressHTML).show();
-
-                            $('#id_currency_code').val( $('#client_id').val(response.client_id)).trigger('change');
-                            if ($('#id_notes').val()) {
-                                $('#id_invoice_terms').summernote('code', $('#id_notes').val());
-
-                            }
-                            if ($('#id_notes').val()) {
-                                $('#id_invoice_notes').summernote('code', $('#id_notes').val());
-                            }
-                            $('#clientSearchBox').hide();
-                            $('.change-client').show();
-                            $('.new-client').hide();
-
+                            // close the popup last (the page already has the client by now)
+                            $('#client-modal').modal('hide');
 
                         } else {
+                            $('#client-modal').modal('hide');
                             location.reload();
                         }
-
 
                     });
                 }
             },
             error: function(xhr) {
                 Swal.close();
+                $btn.data('saving', false);
 
                 if (xhr.status === 403 && xhr.responseJSON?.redirect) {
                     window.location.href = xhr.responseJSON.redirect;
                 } else {
                     console.error("Error:", xhr.responseText);
+
+                    Swal.fire({
+                        icon: "error",
+                        title: "Could not save the client",
+                        text: "Something went wrong. Please check your internet and try again.",
+                        confirmButtonText: "OK"
+                    });
                 }
             }
         });
@@ -699,20 +754,24 @@
 <script>
     $(document).ready(function() {
 
-        // === Initialize Choices.js for both state selects ===
-        const billingStateChoices = new Choices('#id_state_id', {
+        // Everything is scoped to #add-client-form, so an old popup can never mix with this one
+        var $f = $('#add-client-form');
+        if (!$f.length || !window.Choices) return;
+
+        // === Choices.js for the state selects ===
+        const billingStateChoices = new Choices($f.find('#id_state_id')[0], {
             searchEnabled: true,
             itemSelectText: '',
             shouldSort: false
         });
 
-        const shippingStateChoices = new Choices('#id_shipping_state_id', {
+        const shippingStateChoices = new Choices($f.find('#id_shipping_state_id')[0], {
             searchEnabled: true,
             itemSelectText: '',
             shouldSort: false
         });
 
-        // === Function to load states dynamically ===
+        // === Load the states of a country ===
         function refreshStates(selectedCountryId, stateChoicesInstance, selectedStateId = null) {
             $.ajax({
                 type: "GET",
@@ -722,21 +781,17 @@
                 },
                 dataType: "json",
                 success: function(response) {
-                    // Clear old options
                     stateChoicesInstance.clearChoices();
                     stateChoicesInstance.removeActiveItems();
 
-                    // Map new state options
                     const options = response.states.map(state => ({
                         value: String(state.state_id),
                         label: state.state_name,
                         selected: selectedStateId ? String(state.state_id) === String(selectedStateId) : false,
                     }));
 
-                    // Set new choices
                     stateChoicesInstance.setChoices(options, 'value', 'label', true);
 
-                    // Select specific state if available
                     if (selectedStateId) {
                         stateChoicesInstance.setChoiceByValue(String(selectedStateId));
                     }
@@ -747,8 +802,8 @@
             });
         }
 
-        // === Billing Country Change ===
-        $('#id_country_id').on('change', function() {
+        // === Billing country change ===
+        $f.find('#id_country_id').on('change', function() {
             let selectedCountryId = $(this).val();
             if (selectedCountryId) {
                 refreshStates(selectedCountryId, billingStateChoices);
@@ -758,8 +813,8 @@
             }
         });
 
-        // === Shipping Country Change ===
-        $('#id_shipping_country_id').on('change', function() {
+        // === Shipping country change ===
+        $f.find('#id_shipping_country_id').on('change', function() {
             let selectedCountryId = $(this).val();
             if (selectedCountryId) {
                 refreshStates(selectedCountryId, shippingStateChoices);
@@ -769,12 +824,21 @@
             }
         });
 
-        // === On Page Load: preload both billing and shipping (India is the default country) ===
+        // === On load: preload billing and shipping states (India is the default country) ===
+        const hasClientRecord = {{ $cl ? 'true' : 'false' }};
+
         const initialBillingCountryId = "{{ optional($data['client'] ?? null)->country_id ?? request('country_id') ?? $indiaId }}";
-        const initialBillingStateId = "{{ optional($data['client'] ?? null)->state_id ?? request('state_id') }}";
+        let initialBillingStateId = "{{ optional($data['client'] ?? null)->state_id ?? request('state_id') }}";
 
         const initialShippingCountryId = "{{ optional($data['client'] ?? null)->shipping_country_id ?? request('shipping_country_id') ?? $indiaId }}";
         const initialShippingStateId = "{{ optional($data['client'] ?? null)->shipping_state_id ?? request('shipping_state_id') }}";
+
+        // New client opened from the Add Invoice / Estimate page: start with the business's own state.
+        // Most clients are in the same state, and the user can still change it.
+        // (#user_state_id is the "from" state on the invoice page.)
+        if (!hasClientRecord && !initialBillingStateId) {
+            initialBillingStateId = ($('#user_state_id').val() || '').toString();
+        }
 
         if (initialBillingCountryId) {
             refreshStates(initialBillingCountryId, billingStateChoices, initialBillingStateId);

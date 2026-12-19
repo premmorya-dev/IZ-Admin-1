@@ -28,7 +28,7 @@
     .item-form-wrap .ie-chipi.c2{--rgb:16,185,129;background:linear-gradient(135deg,#059669,#34d399)}
     .item-form-wrap .ie-chipi.c3{--rgb:14,165,233;background:linear-gradient(135deg,#0284c7,#38bdf8)}
     .item-form-wrap .ie-chipi.c4{--rgb:245,158,11;background:linear-gradient(135deg,#d97706,#fbbf24)}
-    /* heading icons hamesha white (theme ka global icon color override na kar sake) */
+    /* heading icons are always white */
     .item-form-wrap .ie-chipi,
     .item-form-wrap .ie-chipi i,
     .item-form-wrap .ie-chipi i::before{color:#fff!important;-webkit-text-fill-color:#fff!important}
@@ -60,7 +60,7 @@
     .item-form-wrap .ie-pricing .form-label{white-space:nowrap}
     .item-form-wrap .ie-field{min-width:0}
 
-    /* price input: ₹ chip + number ek hi box me */
+    /* price input: rupee chip + number in one box */
     .item-form-wrap .ie-money{display:flex;align-items:stretch;height:48px;border:1.5px solid #e2e8f0;border-radius:12px;background:#f8fafc;overflow:hidden;transition:.2s}
     .item-form-wrap .ie-money .cur{flex:none;width:46px;display:flex;align-items:center;justify-content:center;background:#eef2ff;color:var(--i1);font-weight:800;font-size:15px;line-height:1;border-right:1.5px solid #e0e7ff}
     .item-form-wrap .ie-money .form-control{flex:1;min-width:0;height:100%;min-height:0;border:0;border-radius:0;background:transparent;box-shadow:none;padding:0 14px;font-weight:600;font-variant-numeric:tabular-nums;line-height:normal}
@@ -100,7 +100,7 @@
     .item-form-wrap .ie-note{display:none;margin-top:7px;font-size:12px;color:#b45309;font-weight:600;white-space:normal}
     .item-form-wrap .ie-soft-off .ie-note{display:block}
 
-    /* ---------- responsive ---------- */
+    /* ---------- responsive (works inside a popup of any width) ---------- */
     @container iepricing (max-width:540px){
         .item-form-wrap .ie-fgrid.g2,
         .item-form-wrap .ie-fgrid.g3{grid-template-columns:1fr}
@@ -112,11 +112,12 @@
     @media (max-width:575px){
         .item-form-wrap .ie-fgrid.g2,
         .item-form-wrap .ie-fgrid.g3{grid-template-columns:1fr}
-        .item-form-wrap .ie-head{padding:18px}
+        .item-form-wrap .ie-head{padding:16px;gap:12px}
         .item-form-wrap .ie-head h4{font-size:17px}
         .item-form-wrap .ie-chips{margin-left:0;width:100%}
-        .item-form-wrap .ie-card-h,.item-form-wrap .ie-card-b{padding-left:18px;padding-right:18px}
+        .item-form-wrap .ie-card-h,.item-form-wrap .ie-card-b{padding-left:16px;padding-right:16px}
         .item-form-wrap .ie-margin .pill{margin-left:0}
+        .item-form-wrap .ie-pricing .form-label{white-space:normal}
     }
 </style>
 
@@ -374,20 +375,33 @@
     if (!root) return;
     var $ = window.jQuery;
 
-    // root ke andar hi dhundo, taaki edit form ke saath ID clash na ho
+    // look inside this form only, so ids never clash with another form on the page
     function el(id) { return root.querySelector('#' + id); }
 
-    /* ---------- tooltips ---------- */
+    /* ---------- tooltips (appended to body so the popup never clips them) ---------- */
     if (window.bootstrap) {
-        root.querySelectorAll('[data-bs-toggle="tooltip"]').forEach(function (t) { new bootstrap.Tooltip(t); });
+        root.querySelectorAll('[data-bs-toggle="tooltip"]').forEach(function (t) { new bootstrap.Tooltip(t, { container: 'body' }); });
+        var modalEl = root.closest('.modal');
+        if (modalEl) {
+            modalEl.addEventListener('hide.bs.modal', function () {
+                root.querySelectorAll('[data-bs-toggle="tooltip"]').forEach(function (t) {
+                    var inst = bootstrap.Tooltip.getInstance(t);
+                    if (inst) inst.dispose();
+                });
+            });
+        }
     }
 
     /* ---------- header live update ---------- */
-    el('id_item_name').addEventListener('input', function () {
-        var v = this.value.trim();
+    function refreshHead() {
+        var v = el('id_item_name').value.trim();
         el('ie_title').textContent = v || 'Untitled item';
         el('ie_av').textContent = (v ? v.charAt(0) : 'N').toUpperCase();
-    });
+    }
+    // jQuery binding also catches the jQuery .trigger('input') used when the name is pre-filled from the invoice page
+    if (window.jQuery) { window.jQuery(el('id_item_name')).on('input change', refreshHead); }
+    else { el('id_item_name').addEventListener('input', refreshHead); }
+    refreshHead();
 
     /* ---------- type segmented ---------- */
     function setType(v) {
@@ -452,8 +466,22 @@
         var form = document.getElementById('item-form');
         if (!form) return;
         e.preventDefault();
+        if ($(this).data('saving')) return; // ignore double clicks
+
+        var $btn = $(this);
+        $btn.data('saving', true);
 
         var formData = new FormData(form);
+
+        // read the values now (the popup is emptied after it closes)
+        var saved = {
+            name: ($('#item-form #id_item_name').val() || '').trim(),
+            hsn: $('#item-form #id_hsn_sac').val() || '',
+            price: $('#item-form #id_unit_price').val() || '',
+            tax_id: $('#item-form #id_tax_id').val() || '',
+            discount_id: $('#item-form #id_discount_id').val() || '',
+            description: $('#item-form #id_description').val() || ''
+        };
 
         Swal.fire({
             title: "Processing...",
@@ -475,6 +503,7 @@
             },
             success: function (response) {
                 Swal.close();
+                $btn.data('saving', false);
 
                 if (response.error === 1) {
                     $.each(response.errors, function (field, messages) {
@@ -495,8 +524,8 @@
 
                     Swal.fire({
                         icon: "warning",
-                        title: "Warning!",
-                        text: "Please check the form carefully!",
+                        title: "Please check the form",
+                        text: "Fix the fields marked in red and try again.",
                         position: "center",
                         toast: true,
                         showConfirmButton: false,
@@ -512,18 +541,34 @@
                         showConfirmButton: false,
                         timer: 2000
                     }).then(function () {
-                        $('#editItem-modal').modal('hide');
+                        // Opened from the Add Invoice page: put the new item straight into the invoice row, no page reload
+                        if (typeof window.onItemSavedFromInvoice === 'function' && window.itemModalRow) {
+                            saved.row = window.itemModalRow;
+                            window.onItemSavedFromInvoice(saved);
+                            return;
+                        }
+
+                        // Any other page: close the popup and reload the list
+                        $('#item-modal, #editItem-modal').modal('hide');
                         location.reload();
                     });
                 }
             },
             error: function (xhr) {
                 Swal.close();
+                $btn.data('saving', false);
 
                 if (xhr.status === 403 && xhr.responseJSON && xhr.responseJSON.redirect) {
                     window.location.href = xhr.responseJSON.redirect;
                 } else {
                     console.error("Error:", xhr.responseText);
+
+                    Swal.fire({
+                        icon: "error",
+                        title: "Could not save the item",
+                        text: "Something went wrong. Please check your internet and try again.",
+                        confirmButtonText: "OK"
+                    });
                 }
             }
         });
